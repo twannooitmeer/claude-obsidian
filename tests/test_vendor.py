@@ -194,7 +194,7 @@ def test_check_and_apply():
         check("apply: a flag means exit 1", rc == 1, out)
         rep = read(report)
         check("apply: report lists the flag and the merge",
-              "Deleted in the source but changed here" in rep and "Merged cleanly" in rep, rep)
+              "Deleted upstream but changed here" in rep and "Merged cleanly" in rep, rep)
         cfg = json.loads(read(vault / CONFIG))
         check("apply: base moves forward", cfg["upstreams"][0]["base"] == new)
         rc, out = vendor(vault, "check")
@@ -216,7 +216,7 @@ def test_conflict_and_verify():
         text = read(sk)
         check("apply conflict: exit 1", rc == 1, out)
         check("apply conflict: labelled markers in the file",
-              "<<<<<<< vault\n" in text and "||||||| source lite@" in text and ">>>>>>> source lite@" in text, text)
+              "<<<<<<< vault\n" in text and "||||||| upstream lite@" in text and ">>>>>>> upstream lite@" in text, text)
         check("apply conflict: both versions present", "the vault's way" in text and "the source's way" in text)
         check("apply conflict: the report says so", "Conflicts" in out, out)
         rc, out = vendor(vault, "verify")
@@ -276,10 +276,165 @@ def test_errors():
         check("init from a missing source: exit 2", rc == 2, out)
 
 
+def set_config(vault, fn):
+    path = vault / CONFIG
+    cfg = json.loads(read(path))
+    fn(cfg)
+    write(path, json.dumps(cfg, indent=2))
+
+
+def test_checks_forbid():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        init(src, vault)
+        sk = ".claude/skills/wiki/SKILL.md"
+        set_config(vault, lambda c: c["upstreams"][0].__setitem__("checks", [
+            {"forbid": "SECRET", "in": sk, "why": "no secrets"},
+            {"forbid_regex": r"^(?!\s*>).*\$\{ROOT\}", "in": sk, "why": "unquoted call"}]))
+        rc, out = vendor(vault, "verify")
+        check("checks: forbid and forbid_regex pass on a clean file", rc == 0 and "no secrets" in out, out)
+        write(vault / sk, read(vault / sk) + "> quoted ${ROOT} is allowed\n")
+        rc, out = vendor(vault, "verify")
+        check("checks: forbid_regex lets a quoted line through", rc == 0, out)
+        write(vault / sk, read(vault / sk) + "run ${ROOT}/x and SECRET\n")
+        rc, out = vendor(vault, "verify")
+        check("checks: forbid and forbid_regex fail verify, with the why",
+              rc == 1 and out.count("FAILED") == 2 and "no secrets" in out and "unquoted call" in out, out)
+
+
+def test_file_mappings_and_outside():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        write(vault / "scripts" / "wiki_mode.py", "print('mode')\n")
+        write(vault / "scripts" / "keep.py", "mine\n")
+        base = git(src, "rev-parse", "HEAD")
+        write(vault / CONFIG, json.dumps({"upstreams": [{
+            "name": "helpers", "repo": str(src), "track": "branch:lite", "base": base,
+            "base_label": "lite@" + base[:7],
+            "paths": [{"from": "scripts/wiki-mode.py", "to": "scripts/wiki_mode.py"}, "bin/vault-search"],
+            "exclude": ["bin/vault-search"], "checks": []}]}))
+        write(src / "scripts" / "wiki-mode.py", "print('mode v2')\n")
+        write(src / "bin" / "vault-search", "print('search v2')\n")
+        write(src / "docs" / "x.md", "outside\n")
+        commit(src, "second")
+        report = pathlib.Path(d) / "r.md"
+        rc, out = vendor(vault, "apply", "--report", str(report))
+        check("paths: a single file is renamed on the way in",
+              read(vault / "scripts/wiki_mode.py") == "print('mode v2')\n"
+              and not (vault / "scripts/wiki-mode.py").exists(), out)
+        check("paths: a bare string maps to itself, and exclude covers a file",
+              not (vault / "bin/vault-search").exists() and "bin/vault-search" in read(report), read(report))
+        check("paths: the report lists changes outside the mapped paths",
+              "outside the vendored paths" in read(report) and "docs/x.md" in read(report), read(report))
+        check("paths: a file only in the vault is untouched", read(vault / "scripts/keep.py") == "mine\n")
+
+
+def test_two_upstreams_only_and_default_root():
+    with tempfile.TemporaryDirectory() as d:
+        a = make_source(d)
+        other = pathlib.Path(d) / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        git(other, "checkout", "-q", "-b", "main")
+        write(other / "x.txt", "one\n")
+        git(other, "add", "-A")
+        git(other, "commit", "-q", "-m", "one")
+        vault = new_vault(d)
+        init(a, vault)
+        sha = git(other, "rev-parse", "HEAD")
+        set_config(vault, lambda c: c["upstreams"].append({
+            "name": "other", "repo": str(other), "track": "branch:main", "base": sha,
+            "base_label": "main@" + sha[:7], "paths": [{"from": "x.txt", "to": "third/x.txt"}],
+            "exclude": [], "checks": []}))
+        write(vault / "third" / "x.txt", "one\n")
+        write(other / "x.txt", "two\n")
+        commit(other, "two")
+        rc, out = vendor(vault, "check", "--only", "other")
+        check("--only: names one upstream", rc == 10 and "other:" in out and "obsidian-claude-wiki" not in out, out)
+        rc, out = vendor(vault, "check", "--only", "nope")
+        check("--only: an unknown name is exit 2", rc == 2, out)
+        rc, out = vendor(vault, "apply", "--only", "other", "--report", str(pathlib.Path(d) / "r.md"))
+        check("apply --only: moves one upstream only", read(vault / "third/x.txt") == "two\n", out)
+        # default root: the folder above the script, when it holds the config
+        (vault / "scripts").mkdir(exist_ok=True)
+        (vault / "scripts" / "vendor.py").write_bytes(VENDOR.read_bytes())
+        p = subprocess.run([sys.executable, str(vault / "scripts" / "vendor.py"), "verify"],
+                           cwd=d, capture_output=True, text=True, env=GIT_ENV)
+        check("default root: the script's vault, whatever the current directory",
+              p.returncode == 0 and "verify: ok" in p.stdout, p.stdout + p.stderr)
+
+
+def allow_file(vault, entries):
+    write(vault / ".claude/skills/vendor-allow.json", json.dumps({"allow": entries}))
+
+
+def test_drift():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        init(src, vault)
+        cache = str(pathlib.Path(d) / "cache")
+        args = ("drift", "--cache", cache)
+        rc, out = vendor(vault, *args)
+        check("drift: a fresh copy is clean", rc == 0 and "drift: none" in out, out)
+        sk = vault / ".claude/skills/wiki/SKILL.md"
+        write(sk, read(sk).replace("line one", "line one, mine"))
+        (vault / ".claude/skills/old/SKILL.md").unlink()
+        write(vault / ".claude/skills/mine/SKILL.md", "vault only\n")
+        write(vault / ".claude/skills/upstreams.json.bak", "x")
+        rc, out = vendor(vault, *args)
+        check("drift: lists an edited and a deleted file, undeclared",
+              rc == 1 and "wiki/SKILL.md differs" in out and "modified" in out
+              and "old/SKILL.md" in out and "deleted" in out, out)
+        check("drift: a file only in the vault is not drift", "mine" not in out, out)
+        allow_file(vault, [{"path": ".claude/skills/wiki", "why": "reworded for the vault"},
+                           {"path": ".claude/skills/old/SKILL.md", "why": "dropped on purpose"}])
+        rc, out = vendor(vault, *args)
+        check("drift: the allow-list (a folder or a file, with a reason) clears it", rc == 0, out)
+        allow_file(vault, [{"path": ".claude/skills/wiki", "why": "x"},
+                           {"path": ".claude/skills/old/SKILL.md", "why": "x"},
+                           {"path": ".claude/skills/save", "why": "no longer needed"}])
+        rc, out = vendor(vault, *args)
+        check("drift: an entry that matches no drift is stale and fails",
+              rc == 1 and "matches no drift" in out and "skills/save" in out, out)
+        allow_file(vault, [{"path": ".claude/skills/wiki"}])
+        rc, out = vendor(vault, *args)
+        check("drift: an entry without a reason is an error", rc == 2 and "why" in out, out)
+        allow_file(vault, [{"path": ".claude/skills/wiki", "why": "x"},
+                           {"path": ".claude/skills/old", "why": "x"}])
+        rc, out = vendor(vault, "drift", "--cache", cache, "--allow", str(vault / ".claude/skills/vendor-allow.json"))
+        check("drift: --allow names the file", rc == 0, out)
+        write(sk, SKILL.replace("line one", "line one") + "")
+        write(vault / ".claude/skills/old/SKILL.md", "---\nname: old\n---\nold\n")
+        write(vault / ".claude/skills/wiki/SKILL.md", SKILL.replace("\n", "\r\n"))
+        allow_file(vault, [])
+        rc, out = vendor(vault, *args)
+        check("drift: CRLF alone is not drift", rc == 0, out)
+
+
+def test_drift_offline_with_local_and_remote():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        init(src, vault)
+        write(vault / ".claude/skills/wiki/SKILL.md", "changed\n")
+        # a local source needs no cache and no network
+        rc, out = vendor(vault, "drift", "--offline")
+        check("drift --offline: a local source is read directly", rc == 1 and "wiki/SKILL.md" in out, out)
+        # a remote-looking source with no cache cannot be read offline
+        set_config(vault, lambda c: c["upstreams"][0].__setitem__("repo", "https://example.invalid/x.git"))
+        rc, out = vendor(vault, "drift", "--offline", "--cache", str(pathlib.Path(d) / "empty"))
+        check("drift --offline: no cached clone is an error, not a pass", rc == 2 and "--offline" in out, out)
+
+
 def main():
     for t in (test_init, test_init_keeps_existing, test_init_refuses_plugin_checkout,
               test_check_and_apply, test_conflict_and_verify, test_crlf_counts_as_unchanged,
-              test_exclude_and_hold, test_errors):
+              test_exclude_and_hold, test_errors, test_checks_forbid,
+              test_file_mappings_and_outside, test_two_upstreams_only_and_default_root,
+              test_drift, test_drift_offline_with_local_and_remote):
         t()
     print("\n{} passed, {} failed".format(PASSED[0], len(FAILED)))
     return 1 if FAILED else 0

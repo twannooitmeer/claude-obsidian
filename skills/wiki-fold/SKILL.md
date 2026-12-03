@@ -25,7 +25,8 @@ python3 "$FOLD" run --answers DIR --model "<who wrote them>"   # then fold
 ```
 
 - **Without git**, `run` writes the fold page, the index line and the log entry in place. That is the whole job.
-- **In a git vault**, `run --publish` commits the folds on a new branch `fold/<date>-<sha>`, pushes it and opens a pull request (needs a clean checkout, an `origin` remote and the `gh` CLI). It never merges unless `--merge` is passed.
+- **In a git vault**, `run --publish` commits the folds on a new branch `fold/<date>-<sha>`, pushes it and opens a pull request (needs a clean checkout, an `origin` remote and the `gh` CLI). It never merges unless `--merge` is passed or the vault's `.vault-meta/fold.json` sets `"merge": true`.
+- **The vault's defaults** live in `.vault-meta/fold.json` (base branch, merge, a check command run before and after folding, related links on every fold page). Read it before running `run --publish`: with `merge` and `check_cmd` set there, the plain command merges and runs the check. Keys: `docs/scheduled-fold.md`.
 - **On a schedule**: see `docs/scheduled-fold.md` in this plugin.
 
 Inside a session the "prompt, answer, check, run --answers" route needs no separate model login: you write the answers. Use the manual procedure below only for a partial batch, a hand-picked range, or a fold the script refuses.

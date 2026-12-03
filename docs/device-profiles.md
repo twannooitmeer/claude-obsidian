@@ -25,9 +25,11 @@ A device that is not listed, and a vault without the file, behave as before.
   "machines": {
     "work-laptop": "work"
   },
+  "hot_budget": {"budget": 500, "ceiling": 600},
   "profiles": {
     "work": {
       "description": "Work device: personal notes stay out.",
+      "hidden_label": "Personal notes",
       "hide_tags": ["domain/personal", "domain/finance/personal"],
       "hide_folders": ["wiki/people/", "wiki/health/"],
       "hide_paths": ["Journal/"],
@@ -53,6 +55,14 @@ A device that is not listed, and a vault without the file, behave as before.
   or one entry of a list); a link to its title or an alias does not count. It goes one step:
   a note whose project is a note hidden this way is not hidden by it.
 - `hide_hot_sections`: `## ` headings in `wiki/hot.md`; their `###` subsections go with them.
+- `hidden_label`: what the one-line notice above the hot cache calls the hidden notes
+  ("Personal notes are left out of this hot cache ..."). Default: `Notes it hides`.
+- `hot_budget` (top level, optional, applies to every device): the hook adds a warning line
+  below the hot cache when `wiki/hot.md`, below its frontmatter, has more whitespace-separated
+  words than `ceiling` (default: `budget`). The line names the count, the budget and the
+  ceiling, followed by `advice` (default: `Trim it before adding more; do not just append.`).
+  Leave the key out for no warning. A value that cannot be read switches the warning off; it
+  never stops the hot cache from loading.
 
 The file belongs in git with the vault, so every device reads the same one.
 
@@ -64,6 +74,14 @@ python3 scripts/device-profile.py assign work    # put this device on the profil
 python3 scripts/device-profile.py unassign
 python3 scripts/device-profile.py session-start  # what the hook prints
 ```
+
+`--root DIR` names the vault. Without it the script uses the nearest folder above the working
+directory that has `wiki/` or `.vault-meta/`, and when there is none, the folder above its own
+`scripts/` folder if that is a vault. So a vault can vendor the file under either name,
+`scripts/device-profile.py` or `scripts/device_profile.py`, call it from its own hook, and import
+it as a module (`load`, `session_start`, `hot_words`, `Profile`, `ProfileError`). The script uses
+no `argparse`, so a vault test that pins its imports to `json`, `os`, `re`, `socket` and `sys`
+passes.
 
 `--host NAME` or the environment variable `VAULT_DEVICE_NAME` overrides the hostname, for testing
 a profile from another machine: `VAULT_DEVICE_NAME=work-laptop bin/vault-search "plank"`.
