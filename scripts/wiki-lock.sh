@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# wiki-lock.sh — per-file advisory locking for safe multi-writer vault mutation.
+# wiki-lock.sh: per-file advisory locking for safe multi-writer vault mutation.
 #
 # Closes the latent multi-writer corruption bug in v1.6 where two parallel
 # sub-agents writing to the same wiki page could silently trample each other.
@@ -10,7 +10,7 @@
 #   flock(2) advisory locks release when the holding process exits. That
 #   doesn't fit our model where `acquire` and `release` are SEPARATE bash
 #   invocations from the same skill (each Bash tool call is its own short-
-#   lived process — neither's PID survives long enough to mean anything).
+#   lived process: neither's PID survives long enough to mean anything).
 #   So we use atomic lockfile creation with `set -o noclobber` plus
 #   epoch-timestamp AGE-based staleness detection. Race-safe because the
 #   noclobber write itself is atomic on POSIX filesystems.
@@ -31,7 +31,7 @@
 #     - Auto-reaps locks older than STALE_AFTER_SEC
 #   release <vault-rel-path>
 #     - Removes the lockfile unconditionally (rm -f). Idempotent.
-#     - Cross-process release IS allowed by design — acquire and release
+#     - Cross-process release IS allowed by design: acquire and release
 #       are typically separate bash invocations from the same skill, and
 #       PID-matching would never succeed. Skill authors are trusted not to
 #       release locks they don't own; that's no weaker than `rm` on the
@@ -47,7 +47,7 @@
 #     - Prints holder info or "unheld"; exit 0; never mutates.
 #
 # Globals:
-#   STALE_AFTER_SEC — default 60. Override via --stale-after-sec N on any cmd.
+#   STALE_AFTER_SEC: default 60. Override via --stale-after-sec N on any cmd.
 #
 # Age-threshold naming (v1.7.2; closes audit L6):
 #   - STALE_AFTER_SEC (default 60) is the PER-ACQUIRE threshold. A new
@@ -68,11 +68,27 @@
 #   bash scripts/wiki-lock.sh peek wiki/concepts/Foo.md
 #
 # Exit codes:
-#   0  — success
-#   2  — usage error
-#   75 — acquire failed (lock held by alive process)
-#   3  — vault-meta/locks dir creation failed
-#   4  — invalid vault-relative path (escape attempt)
+#   0 : success
+#   2 : usage error
+#   75: acquire failed (lock held by alive process)
+#   3 : vault-meta/locks dir creation failed
+#   4 : invalid vault-relative path (escape attempt)
+#
+# Portability (meta-lock):
+#   The short-lived meta-lock that serialises commands takes flock(2) on fd 9.
+#   Where the flock(1) binary exists (util-linux, i.e. Linux) it is used as
+#   before. macOS ships no flock binary, so there the same lock is taken with
+#   python3's fcntl.flock instead. Both lock the open file description the
+#   subshell already holds on fd 9, so the lock outlives the helper process and
+#   drops when the subshell exits, crash included: neither path leaves a stale
+#   meta-lock to reap.
+#   Windows (Git Bash / MSYS) has neither: no flock binary, no fcntl module,
+#   and a native python3 does not even inherit bash's fd 9. There the helper
+#   falls back to the same design as the per-path locks: an atomically created
+#   lockfile (O_CREAT|O_EXCL on ${META_LOCK}.held) removed by the subshell's
+#   EXIT trap, and reaped by any waiter once it is older than META_STALE_SEC
+#   (30s; every command finishes in well under a second). Only that fallback
+#   and the per-path lockfiles use age-based staleness.
 
 set -euo pipefail
 
@@ -81,12 +97,18 @@ META_DIR="${VAULT_ROOT}/.vault-meta"
 LOCK_DIR="${META_DIR}/locks"
 META_LOCK="${META_DIR}/.wiki-lock.meta"
 STALE_AFTER_SEC=60
+META_STALE_SEC=30
 
 # ── helpers ──────────────────────────────────────────────────────────────────
-die() { echo "ERR: $*" >&2; exit "${2:-2}"; }
+die() { echo "ERR: $1" >&2; exit "${2:-2}"; }
 log() { echo "$*" >&2; }
 
-# Allow tests / non-default vault roots to override
+# Which vault: WIKI_LOCK_VAULT if set; else the current directory when it holds
+# a wiki/ folder (the script then runs from the plugin, the vault is the cwd);
+# else the folder above this script (the script was copied into the vault).
+if [ -z "${WIKI_LOCK_VAULT:-}" ] && [ -d "$PWD/wiki" ]; then
+  WIKI_LOCK_VAULT="$PWD"
+fi
 if [ -n "${WIKI_LOCK_VAULT:-}" ]; then
   VAULT_ROOT="$WIKI_LOCK_VAULT"
   META_DIR="${VAULT_ROOT}/.vault-meta"
@@ -147,13 +169,74 @@ is_alive() {
   kill -0 "$1" 2>/dev/null
 }
 
+# Exclusive flock(2) on fd 9, waiting at most $1 seconds. Exit 0 on success,
+# non-zero on timeout. See "Portability" in the header for why two paths.
+lock_fd9() {
+  if command -v flock >/dev/null 2>&1; then
+    flock -x -w "$1" 9
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import os, sys, time
+deadline = time.monotonic() + float(sys.argv[1])
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+if fcntl is not None:
+    # POSIX: lock the open file description bash holds on fd 9.
+    while True:
+        try:
+            fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            sys.exit(0)
+        except BlockingIOError:
+            pass
+        if time.monotonic() >= deadline:
+            sys.exit(1)
+        time.sleep(0.05)
+
+# Windows: no fcntl, and fd 9 is not inherited by a native python. Take an
+# atomically created lockfile instead, released by the caller and reaped by
+# age (see "Portability" in the header).
+held, stale, holder = sys.argv[2], float(sys.argv[3]), sys.argv[4]
+while True:
+    try:
+        fd = os.open(held, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, ("%s %d\n" % (holder, int(time.time()))).encode("ascii"))
+        os.close(fd)
+        sys.exit(0)
+    except FileExistsError:
+        try:
+            if time.time() - os.stat(held).st_mtime > stale:
+                # Rename before removing so two reapers cannot both "win"
+                # and one of them delete a lock the other just acquired.
+                reaped = "%s.reap.%d" % (held, os.getpid())
+                os.replace(held, reaped)
+                os.remove(reaped)
+                continue
+        except OSError:
+            pass
+    if time.monotonic() >= deadline:
+        sys.exit(1)
+    time.sleep(0.05)
+' "$1" "${META_LOCK}.held" "$META_STALE_SEC" "$$"
+  else
+    die "meta-lock needs flock or python3; neither is on PATH" 1
+  fi
+}
+
 # Atomic meta-lock wrapper. Funcs that mutate LOCK_DIR call under this lock so
 # acquire/release/clear-stale don't race against each other.
 with_meta_lock() {
   ensure_dirs
-  # Use flock under bash's redirect; meta lock is short-lived per command.
+  # Lock fd 9 under bash's redirect; meta lock is short-lived per command.
+  # The EXIT trap only matters for the lockfile fallback (Windows): on POSIX
+  # the flock drops with fd 9 and the .held file never exists.
   (
-    flock -x -w 5 9 || die "could not acquire meta-lock within 5s" 1
+    meta_held=""
+    trap '[ -n "$meta_held" ] && rm -f "${META_LOCK}.held"' EXIT
+    lock_fd9 5 || die "could not acquire meta-lock within 5s" 1
+    meta_held=1
     "$@"
   ) 9>"$META_LOCK"
 }
@@ -179,7 +262,7 @@ _cmd_acquire() {
     return 0
   fi
 
-  # Lockfile already exists — examine age, not PID
+  # Lockfile already exists: examine age, not PID
   local existing
   existing=$(read_lockfile "$lf")
   if [ -z "$existing" ]; then
@@ -210,7 +293,7 @@ _cmd_acquire() {
     return 75
   fi
 
-  # Held and not yet stale by age — refuse
+  # Held and not yet stale by age: refuse
   return 75
 }
 
@@ -219,7 +302,7 @@ _cmd_release() {
   validate_path "$path"
   ensure_dirs
   local lf="${LOCK_DIR}/$(sha1_of "$path").lock"
-  # Unconditional remove — cross-process release is allowed by design
+  # Unconditional remove: cross-process release is allowed by design
   # (acquire and release are typically separate bash invocations from the
   # same skill; PID-matching would never succeed). See header comment.
   rm -f "$lf"

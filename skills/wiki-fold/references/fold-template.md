@@ -1,6 +1,6 @@
 # Fold Page Template
 
-Canonical output format for `wiki-fold`. Every fold page uses this layout exactly.
+Canonical output format for `wiki-fold`. Every fold page uses this layout exactly. `scripts/wiki-fold.py` renders it; a fold written by hand follows the same layout.
 
 ---
 
@@ -9,7 +9,7 @@ Canonical output format for `wiki-fold`. Every fold page uses this layout exactl
 ```yaml
 ---
 type: fold
-title: "Fold k{K} — {EARLIEST-DATE} to {LATEST-DATE} — n{COUNT}"
+title: "Fold k{K}: {EARLIEST-DATE} to {LATEST-DATE}, n{COUNT}"
 fold_id: "fold-k{K}-from-{EARLIEST-DATE}-to-{LATEST-DATE}-n{COUNT}"
 batch_exponent: {K}
 entry_count: {COUNT}
@@ -19,8 +19,6 @@ entry_range:
 created: "{YYYY-MM-DD}"
 updated: "{YYYY-MM-DD}"
 tags:
-  - meta
-  - fold
   - "fold/k{K}"
 status: mature
 children:
@@ -31,13 +29,12 @@ children:
     page_missing: false
   # ... one record per log entry. No dedupe by page.
 related:
-  - "[[DragonScale Memory]]"
   - "[[log]]"
   - "[[index]]"
 ---
 ```
 
-All fields are required. Missing any field is a dry-run failure. `title` does not contain the current date. `fold_id` is deterministic and matches the filename.
+`tags:` carries only the namespaced `fold/k{K}`: `type: fold` already says it is a fold, so a `fold` or `meta` tag would only repeat it. The script also writes `generator:` (who wrote the prose). All other fields are required. Missing any field is a dry-run failure. `title` does not contain the current date. `fold_id` is deterministic and matches the filename.
 
 ---
 
@@ -56,10 +53,10 @@ One row per log entry. Row count must equal `entry_count` in frontmatter and the
 ```markdown
 ## Child Entries
 
-| Date | Op | Title | Page | Summary (extractive) |
-|---|---|---|---|---|
-| 2026-04-23 | save | DragonScale Memory v0.2 — post-adversarial-review | [[DragonScale Memory]] | Adversarial-review rewrite; 7/7 critiques accepted after one surgical fix. |
-| 2026-04-15 | save | Claude SEO v1.9.0 Slides and GitHub Release | [[2026-04-15-slides-and-release-session]] | 15-slide HTML deck, v1.9.0 tagged, GitHub release with PDF asset. |
+| # | Date | Op | Title | Page | Summary (extractive) |
+|---|---|---|---|---|---|
+| 1 | 2026-04-15 | save | Release notes and slides | [[2026-04-15-release-session]] | 15-slide deck written, v1.9.0 tagged. |
+| 2 | 2026-04-23 | save | Memory design v0.2, after review | [[Memory Design]] | Review rewrite; 7 of 7 critiques accepted. |
 <!-- one row per log entry; no dedupe by page -->
 ```
 
@@ -118,7 +115,6 @@ The `Child Pages` section is **deduped by page**: one wikilink per unique target
 
 ## Related
 
-- [[DragonScale Memory]] - fold-operator spec
 - [[log]] - source entries
 - [[index]] - vault catalog
 ```

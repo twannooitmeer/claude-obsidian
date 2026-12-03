@@ -2,7 +2,7 @@
 
 **Status:** v1.7.0 (codename "Compound Vault refoundation"), released 2026-05-17  
 **Audience:** users upgrading from v1.6, new adopters, and skill authors integrating with v1.7+ primitives  
-**Companion docs:** [dragonscale-guide.md](dragonscale-guide.md) (optional Memory extension), [install-guide.md](install-guide.md), [CHANGELOG.md](../CHANGELOG.md)
+**Companion docs:** [dragonscale-guide.md](../extras/dragonscale/docs/dragonscale-guide.md) (optional extension, in `extras/`), [install-guide.md](install-guide.md), [CHANGELOG.md](../CHANGELOG.md)
 
 ---
 
@@ -281,7 +281,7 @@ Full plan: `~/.claude/plans/read-in-full-the-hidden-sun.md`.
 ## See also
 
 - [CHANGELOG.md](../CHANGELOG.md) — v1.7.0 entry
-- [docs/dragonscale-guide.md](dragonscale-guide.md) — DragonScale Memory extension (Mechanisms 1-4)
+- [extras/dragonscale/docs/dragonscale-guide.md](../extras/dragonscale/docs/dragonscale-guide.md): DragonScale extension (Mechanisms 1-4)
 - [docs/install-guide.md](install-guide.md) — installation
 - [wiki/references/transport-fallback.md](../wiki/references/transport-fallback.md) — transport decision tree
 - [wiki/concepts/DragonScale Memory.md](../wiki/concepts/DragonScale%20Memory.md) — spec
