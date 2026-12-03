@@ -24,16 +24,18 @@ git commit -m "Initial vault scaffold"
 
 ## .gitignore
 
-The root `.gitignore` in this repo already covers the right exclusions:
+A vault's `.gitignore` is the vault's own. A sensible start:
 
 ```
 .obsidian/workspace.json
 .obsidian/workspace-mobile.json
-.smart-connections/
-.obsidian-git-data
 .trash/
 .DS_Store
+Thumbs.db
 ```
+
+Do not ignore `*.base`: Obsidian Bases files are the vault's own content (dashboards, the
+task list), as much as a note is.
 
 `workspace.json` changes constantly as you move panes around. Excluding it keeps the diff clean.
 

@@ -33,9 +33,9 @@ This line keeps the earlier shape and builds on it.
 
 | Branch | What it is |
 |---|---|
-| `lite` | This line. Becomes the default branch once the first port wave lands. |
-| `main` | A mirror of upstream `main` as of v2.1.0, kept for reference and upstream pull requests. |
-| `feat/stop-hook-fold-backlog-warning` | Upstream pull request 158, also wanted here. |
+| `lite` | This line, the default branch. Plugin version 1.10.0. |
+| `main` | A mirror of upstream `main` as of v2.1.0, kept for reference and upstream pull requests. Not for this line's work. |
+| `upstream` (remote) | Upstream's repository. Nothing from this line is ever pushed or proposed there. |
 
 ## Plugin name
 
@@ -54,9 +54,21 @@ Generic, vault types A to F) stay; PARA becomes the default.
 
 ## State of this branch
 
-v1.9.2 with the hybrid retrieval pipeline, the bundled Obsidian community plugins, upstream's
-demo vault, its audits and the per-tool rule files removed; auto-commit made opt-in; the
-manifests renamed. The vault's own tools are not ported yet. Known at this point, on macOS:
-`make test` fails in the lock, address and tiling tests because the v1.9.2 helpers call `flock`,
-and `boundary-score.py` needs Python 3.10. Those are the first things the port replaces. See
-`ROADMAP.md`.
+Plugin `obsidian-claude-wiki` 1.10.0, on `lite`. Roadmap waves 0 to 3 and the "Later" list are
+built (see `ROADMAP.md` and `CHANGELOG.md`): `vault-search`, PARA routing from
+`.vault-meta/mode.json`, the scripted fold and log rotation, locks that run without `flock`,
+`vault-doctor`, `vendor.py`, device profiles, file roots, device setup, recent-work ingest,
+task notes, sub-session briefs, a routine pack, and CI on Windows, macOS and Linux. Hybrid
+retrieval, the bundled community plugins and upstream's per-tool rule files are gone;
+auto-commit is opt-in. `make test` passes on macOS. DragonScale (addresses and tiling) sits in
+`extras/` and is off.
+
+## Next
+
+- Real-Windows checks of the PowerShell scripts.
+- Open the `.base` files in Obsidian.
+- Run the routine prompts once.
+- Review upstream periodically.
+- Lessons from a second starter pack.
+
+The vault-side adoption guide is `docs/vendoring.md`.

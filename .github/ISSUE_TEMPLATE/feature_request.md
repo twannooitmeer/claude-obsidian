@@ -21,13 +21,13 @@ Which existing surface(s) does this touch?
 - [ ] A new agent (`agents/<name>.md`)
 - [ ] A new script (`scripts/<name>`)
 - [ ] Change to existing skill: (which?)
-- [ ] Change to plugin manifest / hooks / setup scripts
+- [ ] Change to plugin manifest / hooks / `bin/` scripts
 - [ ] Documentation only
 
 ## Compatibility
-- Does this change behavior for existing v1.x vaults? Yes / No
-- Does it require a new opt-in (`bin/setup-*.sh`)? Yes / No
-- Does it introduce a new dependency? Yes / No
+- Does this change behaviour for an existing vault? Yes / No
+- Does it run on native Windows, macOS, Linux and without git? Yes / No
+- Does it need anything beyond Python 3.8 and the standard library? Yes / No
 
 ## Testing
 How would this be tested hermetically? (No network, no external services.)

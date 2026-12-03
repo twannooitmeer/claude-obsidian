@@ -1,54 +1,26 @@
 # Pull request
 
+Target branch: `lite`. Never open a pull request against the `upstream` remote.
+
 ## Summary
-One-paragraph description of what this PR changes and why.
-
-## Type
-- [ ] Bug fix (`fix:`)
-- [ ] New feature (`feat:`)
-- [ ] Documentation (`docs:`)
-- [ ] Refactor (`refactor:`)
-- [ ] Test coverage (`test:`)
-- [ ] Chore / build / maintenance (`chore:`)
-
-## Related issue
-Closes #<issue-number> (if applicable)
+What this changes and why, in a few lines.
 
 ## Changes
-List the files and surfaces touched:
-- `skills/<name>/SKILL.md` — what changed
-- `scripts/<name>.py` — what changed
-- ...
+The files and surfaces touched (a skill, a helper under `scripts/`, a doc).
 
-## Six-cut self-review
-- [ ] Read every file before changing it
-- [ ] New identifiers named for the next reader
-- [ ] Smallest unit that works (no speculative abstraction)
-- [ ] Deletions kept up with additions where applicable
-- [ ] New behavior has hermetic test coverage
-- [ ] New failure modes have explicit handling + undo plan
+## Rules of this line
+- [ ] Skills stay Markdown; helpers are standard library only, Python 3.8+ or shell that runs in Git Bash
+- [ ] Works without git, on Windows, macOS and Linux
+- [ ] Nothing private: no client names, hostnames or personal paths
+- [ ] No em-dashes
+- [ ] A new helper or behaviour has a hermetic test (no network)
 
 ## Testing
-```
-make test
-```
-Paste the tail of the output here (or a summary if too long):
+`make test` output, tail or summary:
 
 ```
 All tests passed.
 ```
 
-## Verifier
-For non-trivial changes, dispatch `agents/verifier.md` on the staged diff and paste its verdict:
-
-- Verdict: SHIP / HOLD-FIX-FIRST / NEEDS-REWORK
-- BLOCKER: N / HIGH: N / MEDIUM: N / LOW: N
-
 ## CHANGELOG
-- [ ] Added an entry under `## [Unreleased]` in `CHANGELOG.md`
-
-## Screenshots / output
-If the change affects user-visible output, paste a before/after example.
-
-## Notes for reviewer
-Anything specific the reviewer should focus on, or context that's not obvious from the diff.
+- [ ] Entry under `## [Unreleased]` in `CHANGELOG.md`

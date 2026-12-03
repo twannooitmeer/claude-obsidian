@@ -13,6 +13,9 @@
 | Research something new | `research <topic>` |
 | Health check | `lint the wiki` |
 | Roll up the log | `fold the log` |
+| Leave yourself a to-do | `leave me a task to ...` |
+| Catch up on work in other repos | `ingest recent work` |
+| Use the vault on a new machine | `set up this device` |
 | See or change where notes go | `/wiki-mode` |
 | Find notes | `find notes about <topic>` |
 | Add to a canvas | `/canvas` |
@@ -31,6 +34,9 @@ python3 scripts/wiki-mode.py route concept "Name" --tags domain/x   # where a no
 python3 scripts/wiki-mode.py get                  # current mode
 python3 scripts/wiki-fold.py status               # unfolded log entries
 python3 scripts/vault-doctor.py                   # mechanical health check, read-only
+python3 scripts/task-digest.py                    # open, overdue and old task notes
+python3 scripts/recent-work.py                    # commits and PRs elsewhere since the last ingest
+python3 scripts/device-setup.py check             # what differs on this device
 python3 scripts/vendor.py check                   # vendored copy behind the plugin?
 ```
 

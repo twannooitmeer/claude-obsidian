@@ -18,14 +18,16 @@ What you expected to happen instead.
 3. ...
 
 ## Environment
-- Plugin version: (e.g. v1.9.0)
+- Plugin version: (e.g. 1.10.0)
+- Installed as: (plugin / vendored into the vault)
 - Claude Code version: (run `claude --version`)
 - OS: (e.g. macOS 14.5, Pop!_OS 24.04, Windows 11)
 - Obsidian version: (if relevant)
-- Transport selected: (filesystem / obsidian-cli / mcp-obsidian — see `.vault-meta/transport.json`)
+- Python version: (`python3 --version`; on Windows, Git Bash or PowerShell)
+- Vault under git: (yes / no)
 
 ## Skill / agent / script involved
-Which surface is affected? (e.g. `/wiki-ingest`, `scripts/wiki-mode.py`, `agents/verifier.md`)
+Which surface is affected? (e.g. `/wiki-ingest`, `scripts/wiki-mode.py`, `scripts/vault-doctor.py`)
 
 ## Logs / output
 ```
@@ -33,8 +35,8 @@ Paste relevant terminal output or error messages here.
 ```
 
 ## What you tried
-- [ ] Ran `make test` — all 8 suites green? Yes / No
-- [ ] Checked CHANGELOG for known issues at your version
+- [ ] Ran `make test` (in a clone of this repository). Passes? Yes / No
+- [ ] Checked `CHANGELOG.md` and `ROADMAP.md` for known issues
 - [ ] Searched existing issues for similar reports
 
 ## Additional context

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Move closed years out of wiki/log.md into wiki/log/<year>.md.
+"""Move closed years out of wiki/log.md into wiki/log/log-<year>.md.
 
 wiki/log.md only grows; a busy vault reaches a megabyte in months. Once the
 folds in wiki/folds/ cover every entry of a year, the log itself is no longer
 needed in log.md for that year: the folds summarise it and link to the pages.
 This script moves such a year's entries, unchanged and newest first, into
-wiki/log/<year>.md, where search still finds them.
+wiki/log/log-<year>.md, where search still finds them. The `log-` prefix keeps the
+name unique: wikilinks are name-only, and a yearly periodic note is called <year>.
 
     python3 wiki-log-rotate.py                 # dry run: say what would move
     python3 wiki-log-rotate.py --apply         # move it
@@ -135,7 +136,7 @@ def main(argv=None):
     moved = {}
     for y in movable:
         moved[y] = [b for yy, _, b in entries if yy == y]
-        print("{}: {} entries -> wiki/log/{}.md{}".format(
+        print("{}: {} entries -> wiki/log/log-{}.md{}".format(
             y, len(moved[y]), y, "" if a.apply else " (dry run)"))
     if not a.apply:
         print("run again with --apply to move them")
@@ -144,7 +145,7 @@ def main(argv=None):
     iso = today.isoformat()
     os.makedirs(os.path.join(root, "wiki", "log"), exist_ok=True)
     for y, blocks in moved.items():
-        path = os.path.join(root, "wiki", "log", y + ".md")
+        path = os.path.join(root, "wiki", "log", "log-" + y + ".md")
         existing = None
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as fh:
@@ -153,7 +154,7 @@ def main(argv=None):
         atomic_write(path, out)
 
     keep = [b for yy, _, b in entries if yy not in moved]
-    summary = ", ".join("{} entries of {} to wiki/log/{}.md".format(len(b), y, y)
+    summary = ", ".join("{} entries of {} to wiki/log/log-{}.md".format(len(b), y, y)
                         for y, b in sorted(moved.items()))
     note = ("## [{}] log | Moved closed years out of the log\n"
             "- Moved {}, all covered by folds, by `scripts/wiki-log-rotate.py`.").format(iso, summary)

@@ -34,7 +34,7 @@ DragonScale is an add-on, not a replacement for base setup. Do the normal vault 
 At minimum:
 
 - clone the repo or install the plugin
-- run `bash bin/setup-vault.sh`
+- make an empty vault folder with `bash bin/new-vault.sh <path>`
 - open the folder as an Obsidian vault
 - use `/wiki` to scaffold or continue setup
 

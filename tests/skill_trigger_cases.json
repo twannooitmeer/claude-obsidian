@@ -22,6 +22,27 @@
       ],
       "should_not_route": ["fold the log into a rollup"]
     },
+    "device-setup": {
+      "should_route": [
+        "I just got a new laptop, register this machine against my vault",
+        "what is different on this device compared with the vault's setup"
+      ],
+      "should_not_route": ["search the vault for notes about tax"]
+    },
+    "ingest-recent-work": {
+      "should_route": [
+        "catch the wiki up on the pull requests I merged this week",
+        "what did I do in my other repositories since the last time"
+      ],
+      "should_not_route": ["create a canvas"]
+    },
+    "task": {
+      "should_route": [
+        "leave me a task to approve the pull request tomorrow",
+        "which of my open tasks are overdue"
+      ],
+      "should_not_route": ["clean this web page before ingest"]
+    },
     "obsidian-bases": {
       "should_route": [
         "build a database view of my tasks with filters and a formula column",
