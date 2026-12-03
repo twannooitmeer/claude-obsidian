@@ -115,6 +115,12 @@ this machine, adds `.vault-meta/vault-search.json`:
 out of the index, and the output says how many notes it left out. It is a
 filter for relevance, not access control: the files are still on disk.
 
+A device listed in `.vault-meta/device-profiles.json` also leaves out the notes
+its profile hides: by tag (`hide_tags`), by path prefix (`hide_folders`, any
+case; `hide_paths`, exact case), and any note whose `project:` links to one of
+those. Passages elsewhere that link to a hidden note go too, and the output says
+how many notes and passages were left out. See `docs/device-profiles.md`.
+
 ## How to use it well
 
 - **Query in natural language.** Stopwords are dropped and the ranker rewards

@@ -301,10 +301,15 @@ class DeviceProfile(object):
         self.tags = [str(t).strip("/ ").lower() for t in rules.get("hide_tags", [])]
         self.folders = [str(f).replace("\\", "/").lstrip("/").lower()
                         for f in rules.get("hide_folders", [])]
+        # hide_paths: exact, case-sensitive prefixes of the vault-relative path.
+        self.paths = [str(p).replace("\\", "/") for p in rules.get("hide_paths", [])]
         self.hot = [str(h).strip().lower() for h in rules.get("hide_hot_sections", [])]
 
     def hides(self, note):
-        rel = note.rel.lower()
+        rel = note.rel.replace("\\", "/")
+        if any(p and rel.startswith(p) for p in self.paths):
+            return True
+        rel = rel.lower()
         if any(f and rel.startswith(f) for f in self.folders):
             return True
         for tag in note.tags:
@@ -312,6 +317,25 @@ class DeviceProfile(object):
             if any(t and (tag == t or tag.startswith(t + "/")) for t in self.tags):
                 return True
         return False
+
+    def hidden_set(self, notes):
+        """Rel paths of the notes this profile hides.
+
+        A note hidden by its own path or tags, plus any note whose `project:`
+        links to one by file name (a task note has no tags of its own and
+        follows its project). One step only: a note that follows a project
+        does not pass that on.
+        """
+        hidden = set(n.rel for n in notes if self.hides(n))
+        names = set(os.path.basename(rel)[:-3].lower() for rel in hidden)
+        for note in notes:
+            project = note.meta.get("project")
+            if note.rel in hidden or not project:
+                continue
+            targets = set(t.strip().lower() for t in WIKILINK_RE.findall(str(project)))
+            if targets & names:
+                hidden.add(note.rel)
+        return hidden
 
     def hides_section(self, note, section):
         return note.rel == "wiki/hot.md" and section.heading.strip().lower() in self.hot
@@ -515,7 +539,8 @@ class Index(object):
         self.hidden = 0
         self.hidden_sections = 0
         if self.profile is not None:
-            gone = [n for n in self.notes if self.profile.hides(n)]
+            hidden = self.profile.hidden_set(self.notes)
+            gone = [n for n in self.notes if n.rel in hidden]
             names = set()
             for note in gone:
                 names.add(os.path.basename(note.rel)[:-3].lower())

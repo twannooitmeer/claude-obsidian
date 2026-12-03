@@ -1026,6 +1026,76 @@ class TestDeviceProfile(unittest.TestCase):
         self.config({"machines": {"work-laptop": "gone"}, "profiles": {}})
         self.assertEqual(self.tool("work-laptop", "plank").returncode, 2)
 
+    def test_hide_paths_is_a_prefix_from_the_vault_root(self):
+        # Case sensitivity is checked on strings in tests/test_device_profile.py,
+        # since macOS and Windows file systems fold case.
+        write_vault(self.root, {
+            "Journal/2026/Day.md": "Plank diary.\n",
+            "wiki/Journal/Note.md": "Plank nested.\n",
+        })
+        self.config({"machines": {"work-laptop": "work"},
+                     "profiles": {"work": {"hide_paths": ["Journal/"]}}})
+        payload = self.search_json("work-laptop")
+        paths = {r["path"] for r in payload["results"]}
+        self.assertNotIn("Journal/2026/Day.md", paths)
+        self.assertIn("wiki/Journal/Note.md", paths)
+        self.assertEqual(payload["hidden_by_profile"], 1)
+
+    def test_hide_paths_is_case_sensitive_in_the_tool(self):
+        p = vs.DeviceProfile("m", "work", {"hide_paths": ["Journal/"],
+                                           "hide_folders": ["Wiki/People/"]})
+
+        class N(object):
+            def __init__(self, rel):
+                self.rel, self.tags, self.meta = rel, [], {}
+        self.assertTrue(p.hides(N("Journal/a.md")))
+        self.assertTrue(p.hides(N("Journal\\a.md")))
+        self.assertFalse(p.hides(N("journal/a.md")))
+        self.assertFalse(p.hides(N("/Journal/a.md")))
+        self.assertTrue(p.hides(N("wiki/people/x.md")))
+
+    def test_hide_paths_and_hide_folders_both_apply(self):
+        write_vault(self.root, {"Journal/Day.md": "Plank diary.\n"})
+        self.config({"machines": {"work-laptop": "work"},
+                     "profiles": {"work": {"hide_paths": ["Journal/"],
+                                           "hide_folders": ["WIKI/People/"]}}})
+        paths = {r["path"] for r in self.search_json("work-laptop")["results"]}
+        self.assertNotIn("Journal/Day.md", paths)
+        self.assertNotIn("wiki/people/Aunt Marie.md", paths)
+        self.assertIn("wiki/projects/Family Budget.md", paths)
+
+    def test_a_note_follows_its_hidden_project_one_step(self):
+        write_vault(self.root, {
+            "wiki/tasks/Pay the plank bill.md":
+                "---\ntype: task\nproject: \"[[Family Budget]]\"\n---\n\nPlank invoice.\n",
+            "wiki/tasks/Order planks.md":
+                "---\ntype: task\nproject: \"[[Dock Repairs]]\"\n---\n\nPlank order.\n",
+            "wiki/tasks/Follow up.md":
+                "---\ntype: task\nproject: \"[[Pay the plank bill]]\"\n---\n\nPlank follow up.\n",
+            "wiki/projects/Weekend.md":
+                "---\nproject:\n  - \"[[Family Budget|budget]]\"\n---\n\nPlank weekend.\n",
+        })
+        payload = self.search_json("work-laptop")
+        paths = {r["path"] for r in payload["results"]}
+        self.assertNotIn("wiki/tasks/Pay the plank bill.md", paths)
+        self.assertNotIn("wiki/projects/Weekend.md", paths)
+        self.assertIn("wiki/tasks/Order planks.md", paths)
+        # Inheritance is one step: a task whose project is a hidden task stays.
+        self.assertIn("wiki/tasks/Follow up.md", paths)
+        self.assertEqual(payload["hidden_by_profile"], 4)
+
+    def test_passages_linking_to_an_inherited_note_are_left_out(self):
+        write_vault(self.root, {
+            "wiki/tasks/Pay the plank bill.md":
+                "---\ntype: task\nproject: \"[[Family Budget]]\"\n---\n\nPlank invoice.\n",
+            "wiki/projects/Dock Repairs.md":
+                "# Dock Repairs\n\nPlank replacement schedule.\n\n"
+                "## Errands\n\nPlank errand: [[Pay the plank bill]].\n",
+        })
+        text = json.dumps(self.search_json("work-laptop")["results"])
+        self.assertNotIn("Errands", text)
+        self.assertIn("Dock Repairs", text)
+
     def test_no_profile_file_changes_nothing(self):
         os.remove(os.path.join(self.root, ".vault-meta", "device-profiles.json"))
         payload = self.search_json("work-laptop")

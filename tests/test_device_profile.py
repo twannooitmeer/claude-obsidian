@@ -78,6 +78,34 @@ class TestRules(Vault):
         self.assertFalse(p.hides("wiki/peoples/x.md", []))
         self.assertFalse(p.hides("raw/wiki/people/x.md", []))
 
+    def test_hide_paths_is_an_exact_prefix(self):
+        p = dp.Profile("work", "m", {"hide_paths": ["Journal/"]})
+        self.assertTrue(p.hides("Journal/2026/a.md", []))
+        self.assertTrue(p.hides("Journal\\2026\\a.md", []))
+        self.assertFalse(p.hides("journal/2026/a.md", []))
+        self.assertFalse(p.hides("wiki/Journal/a.md", []))
+        self.assertFalse(p.hides("Journals/a.md", []))
+
+    def test_hide_paths_and_hide_folders_together(self):
+        p = dp.Profile("work", "m", {"hide_paths": ["Journal/"], "hide_folders": ["Wiki/People/"]})
+        self.assertTrue(p.hides("Journal/a.md", []))
+        self.assertTrue(p.hides("wiki/people/a.md", []))
+        self.assertFalse(p.hides("wiki/a.md", []))
+
+    def test_a_note_follows_its_hidden_project_one_step(self):
+        p = self.profile()
+        hidden = p.hidden_set([
+            ("wiki/Budget.md", ["domain/personal"], None),
+            ("wiki/people/Aunt.md", [], None),
+            ("wiki/tasks/Pay.md", [], "[[Budget]]"),
+            ("wiki/tasks/Visit.md", [], ["[[Aunt|auntie]]"]),
+            ("wiki/tasks/Order.md", [], "[[Dock]]"),
+            ("wiki/tasks/Follow.md", [], "[[Pay]]"),
+            ("wiki/Dock.md", ["domain/work"], ""),
+        ])
+        self.assertEqual(hidden, {"wiki/Budget.md", "wiki/people/Aunt.md",
+                                  "wiki/tasks/Pay.md", "wiki/tasks/Visit.md"})
+
     def test_hostname_lookup_ignores_case_and_unknown_devices_have_none(self):
         self.assertIsNotNone(dp.load(self.root, "WORK-Laptop"))
         self.assertIsNone(dp.load(self.root, "home-desktop"))
@@ -126,6 +154,7 @@ class TestCommands(Vault):
         r = self.run_script(VAULT_DEVICE_NAME="work-laptop")
         self.assertIn("profile work", r.stdout)
         self.assertIn("domain/personal", r.stdout)
+        self.assertIn("hides paths: -", r.stdout)
         r = self.run_script(VAULT_DEVICE_NAME="home-desktop")
         self.assertIn("no device profile", r.stdout)
 
@@ -155,7 +184,13 @@ class TestAgreementWithSearch(Vault):
             "wiki/people/c.md": "# C\n\ntext\n",
             "wiki/peoples/d.md": "# D\n\ntext\n",
             "wiki/e.md": "---\ntags: [domain/personally]\n---\n# E\n\ntext\n",
+            "Journal/f.md": "# F\n\ntext\n",
+            "wiki/tasks/g.md": "---\nproject: \"[[a]]\"\n---\n# G\n\ntext\n",
+            "wiki/tasks/h.md": "---\nproject: \"[[b]]\"\n---\n# H\n\ntext\n",
         }
+        config = json.loads(json.dumps(CONFIG))
+        config["profiles"]["work"]["hide_paths"] = ["Journal/"]
+        self.write_config(config)
         for rel, body in notes.items():
             path = os.path.join(self.root, *rel.split("/"))
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -166,9 +201,18 @@ class TestAgreementWithSearch(Vault):
         index = vs.Index(self.root)
         kept = set(n.rel for n in index.notes)
         mine = dp.load(self.root, "work-laptop")
-        expect = set(r for r in notes if not mine.hides(r, vs_tags(notes[r])))
+        gone = mine.hidden_set([(r, vs_tags(notes[r]), vs_project(notes[r])) for r in notes])
+        self.assertEqual(gone, {"wiki/a.md", "wiki/people/c.md", "Journal/f.md",
+                                "wiki/tasks/g.md"})
+        expect = set(r for r in notes if r not in gone)
         expect.add("wiki/hot.md")
         self.assertEqual(kept & set(notes), expect & set(notes))
+
+
+def vs_project(body):
+    import re
+    m = re.search(r"^project: (.*)$", body, re.M)
+    return m.group(1) if m else None
 
 
 def vs_tags(body):
