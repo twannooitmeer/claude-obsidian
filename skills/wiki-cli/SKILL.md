@@ -1,7 +1,7 @@
 ---
 name: wiki-cli
 description: "Default vault-mutation transport for claude-obsidian v1.7+. Wraps the Obsidian CLI (Obsidian 1.12+) as the preferred way to read, write, search, and modify vault notes from Claude; no MCP server, no REST API plugin, no TLS workarounds. Falls back to direct filesystem Read/Write/Edit when the CLI is unavailable. Triggers on: wiki-cli, obsidian cli, obsidian read, obsidian write, obsidian search, daily note, obsidian create, obsidian append, vault transport, which transport, transport detection, obsidian command line."
-allowed-tools: Read Bash
+allowed-tools: Read, Bash
 ---
 
 # wiki-cli: Default Transport Layer
@@ -50,7 +50,7 @@ This writes `.vault-meta/transport.json` with the schema:
 }
 ```
 
-**Read this file before any non-trivial vault mutation.** Skills that need to read or write should consult `preferred` and pick the corresponding transport. The decision tree lives at `wiki/references/transport-fallback.md`.
+**Read this file before any non-trivial vault mutation.** Skills that need to read or write should consult `preferred` and pick the corresponding transport. The decision tree is the transport table above.
 
 Refresh detection with `--force` after installing/removing the Obsidian CLI:
 ```bash
@@ -153,7 +153,7 @@ obsidian-cli bookmarks "$VAULT"
 
 ## Cross-reference
 
-- Decision tree: [`wiki/references/transport-fallback.md`](../../wiki/references/transport-fallback.md)
+- Decision tree: the transport table above
 - Legacy MCP options (A/B/C/D): [`skills/wiki/references/mcp-setup.md`](../wiki/references/mcp-setup.md)
 - Concurrency policy (v1.7+): [`skills/wiki-ingest/SKILL.md`](../wiki-ingest/SKILL.md) §Concurrency
 - Detection script: [`scripts/detect-transport.sh`](../../scripts/detect-transport.sh)

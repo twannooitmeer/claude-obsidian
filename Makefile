@@ -5,11 +5,12 @@
 
 PYTHON ?= python3
 
-.PHONY: test test-extras setup-mode clean-test-state help
+.PHONY: test validate test-extras setup-mode clean-test-state help
 
 help:
 	@echo "Developer targets:"
 	@echo "  make test              Every tests/test_*.py and tests/test_*.sh (hermetic)"
+	@echo "  make validate          claude plugin validate . (needs the Claude Code CLI)"
 	@echo "  make test-extras       The optional extras/dragonscale tests (Linux; needs flock)"
 	@echo "  make setup-mode        Run bin/setup-mode.sh to pick a methodology mode"
 	@echo "  make clean-test-state  Remove runtime lockfiles and caches from this checkout"
@@ -28,6 +29,9 @@ test:
 	done; \
 	if [ $$fail -ne 0 ]; then echo ""; echo "Some tests failed."; exit 1; fi; \
 	echo ""; echo "All tests passed."
+
+validate:
+	@claude plugin validate .
 
 test-extras:
 	@set -e; \
