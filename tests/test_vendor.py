@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""test_vendor.py: hermetic tests for scripts/vendor.py.
+
+Each test builds a throwaway source repository shaped like the plugin
+(skills/, agents/, scripts/, bin/vault-search, LICENSE) and a throwaway vault,
+then runs the real script against them. Nothing touches the network or this
+checkout. Standard library plus git; Python 3.8 or later.
+
+Usage:
+  python3 tests/test_vendor.py
+"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+VENDOR = ROOT / "scripts" / "vendor.py"
+CONFIG = ".claude/skills/upstreams.json"
+
+PASSED = [0]
+FAILED = []
+
+GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid",
+               GIT_CONFIG_NOSYSTEM="1")
+
+
+def check(label, cond, detail=""):
+    if cond:
+        PASSED[0] += 1
+        print("OK   " + label)
+    else:
+        FAILED.append(label)
+        print("FAIL " + label + ("\n     " + detail if detail else ""))
+
+
+def git(cwd, *args):
+    p = subprocess.run(["git"] + list(args), cwd=str(cwd), env=GIT_ENV, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise RuntimeError("git {}: {}".format(" ".join(args), p.stderr))
+    return p.stdout.strip()
+
+
+def vendor(root, *args):
+    p = subprocess.run([sys.executable, str(VENDOR)] + list(args) + ["--root", str(root)],
+                       capture_output=True, text=True, env=GIT_ENV)
+    return p.returncode, p.stdout + p.stderr
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+
+
+def read(path):
+    return path.read_bytes().decode("utf-8")
+
+
+SKILL = "---\nname: wiki\ndescription: test\n---\n\n# Wiki\n\nline one\nline two\nline three\n\nend\n"
+
+
+def make_source(d):
+    src = pathlib.Path(d) / "plugin"
+    src.mkdir()
+    git(src, "init", "-q")
+    git(src, "config", "core.autocrlf", "false")
+    git(src, "checkout", "-q", "-b", "lite")
+    write(src / "skills" / "wiki" / "SKILL.md", SKILL)
+    write(src / "skills" / "save" / "SKILL.md", "---\nname: save\n---\nsave\n")
+    write(src / "skills" / "old" / "SKILL.md", "---\nname: old\n---\nold\n")
+    write(src / "skills" / "kept" / "SKILL.md", "---\nname: kept\n---\nkept\n")
+    write(src / "agents" / "wiki-ingest.md", "agent\n")
+    write(src / "scripts" / "wiki-mode.py", "print('mode')\n")
+    write(src / "bin" / "vault-search", "print('search')\n")
+    write(src / "bin" / "setup-vault.sh", "echo not vendored\n")
+    write(src / "docs" / "x.md", "not vendored\n")
+    write(src / "LICENSE", "MIT\n")
+    git(src, "add", "-A")
+    git(src, "commit", "-q", "-m", "first")
+    return src
+
+
+def commit(src, msg):
+    git(src, "add", "-A")
+    git(src, "commit", "-q", "-m", msg)
+    return git(src, "rev-parse", "HEAD")
+
+
+def new_vault(d, name="vault"):
+    v = pathlib.Path(d) / name
+    v.mkdir()
+    return v
+
+
+def init(src, vault, *extra):
+    return vendor(vault, "init", "--repo", str(src), "--track", "branch:lite", *extra)
+
+
+def test_init():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        write(vault / "wiki" / "index.md", "mine\n")
+        rc, out = init(src, vault)
+        check("init: exit 0", rc == 0, out)
+        for rel in (".claude/skills/wiki/SKILL.md", ".claude/agents/wiki-ingest.md",
+                    "scripts/wiki-mode.py", "bin/vault-search", ".claude/skills/LICENSE"):
+            check("init: copies " + rel, (vault / rel).is_file())
+        check("init: leaves setup scripts and docs in the plugin",
+              not (vault / "bin" / "setup-vault.sh").exists() and not (vault / "docs").exists())
+        check("init: leaves the vault's own files alone", read(vault / "wiki" / "index.md") == "mine\n")
+        cfg = json.loads(read(vault / CONFIG))
+        u = cfg["upstreams"][0]
+        check("init: records the source commit", u["base"] == git(src, "rev-parse", "HEAD"))
+        check("init: records repo and track", u["repo"] == str(src.resolve()) and u["track"] == "branch:lite")
+        check("init: base label names the branch", u["base_label"].startswith("lite@"), u["base_label"])
+        rc, out = init(src, vault)
+        check("init: refuses a second init of the same upstream", rc == 2 and "already vendored" in out, out)
+
+
+def test_init_keeps_existing():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        write(vault / ".claude" / "skills" / "save" / "SKILL.md", "my own save\n")
+        rc, out = init(src, vault)
+        check("init over an existing different file: exit 1", rc == 1, out)
+        check("init over an existing different file: kept, and listed",
+              read(vault / ".claude/skills/save/SKILL.md") == "my own save\n" and ".claude/skills/save/SKILL.md" in out, out)
+
+
+def test_init_refuses_plugin_checkout():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        write(src / ".claude-plugin" / "plugin.json", "{}\n")
+        rc, out = vendor(src, "init", "--repo", str(src), "--track", "branch:lite")
+        check("init: refuses to vendor into a plugin checkout", rc == 2 and "plugin checkout" in out, out)
+
+
+def test_check_and_apply():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        init(src, vault)
+        rc, out = vendor(vault, "check")
+        check("check: up to date is exit 0", rc == 0 and "up to date" in out, out)
+
+        # Vault edits: one line in wiki's SKILL.md, the whole of kept/SKILL.md,
+        # a file of its own.
+        sk = vault / ".claude/skills/wiki/SKILL.md"
+        write(sk, read(sk).replace("line one", "line one, edited in the vault"))
+        write(vault / ".claude/skills/kept/SKILL.md", "---\nname: kept\n---\nkept, changed here\n")
+        write(vault / ".claude/skills/mine/SKILL.md", "vault only\n")
+
+        # Source edits: another line of wiki's SKILL.md, save changed, a new
+        # skill, old deleted (unchanged in the vault), kept deleted (changed
+        # in the vault), a new helper.
+        write(src / "skills/wiki/SKILL.md", SKILL.replace("end", "end, edited in the source"))
+        write(src / "skills/save/SKILL.md", "---\nname: save\n---\nsave v2\n")
+        write(src / "skills/new/SKILL.md", "---\nname: new\n---\nnew\n")
+        (src / "skills/old/SKILL.md").unlink()
+        (src / "skills/kept/SKILL.md").unlink()
+        write(src / "scripts/wiki-fold.py", "print('fold')\n")
+        new = commit(src, "second")
+
+        rc, out = vendor(vault, "check")
+        check("check: an update is exit 10", rc == 10 and "1 commits" in out, out)
+
+        report = pathlib.Path(d) / "report.md"
+        rc, out = vendor(vault, "apply", "--report", str(report))
+        text = read(sk)
+        check("apply: both edits survive in one file",
+              "edited in the vault" in text and "edited in the source" in text, text)
+        check("apply: file unchanged here takes the source's version",
+              read(vault / ".claude/skills/save/SKILL.md").endswith("save v2\n"))
+        check("apply: adds a new skill and a new helper",
+              (vault / ".claude/skills/new/SKILL.md").is_file() and (vault / "scripts/wiki-fold.py").is_file())
+        check("apply: deletes what the source deleted and the vault never changed",
+              not (vault / ".claude/skills/old/SKILL.md").exists())
+        check("apply: keeps a file the source deleted but the vault changed",
+              (vault / ".claude/skills/kept/SKILL.md").is_file())
+        check("apply: never touches a file only in the vault",
+              read(vault / ".claude/skills/mine/SKILL.md") == "vault only\n")
+        check("apply: a flag means exit 1", rc == 1, out)
+        rep = read(report)
+        check("apply: report lists the flag and the merge",
+              "Deleted in the source but changed here" in rep and "Merged cleanly" in rep, rep)
+        cfg = json.loads(read(vault / CONFIG))
+        check("apply: base moves forward", cfg["upstreams"][0]["base"] == new)
+        rc, out = vendor(vault, "check")
+        check("check after apply: up to date", rc == 0, out)
+        rc, out = vendor(vault, "verify")
+        check("verify after a clean merge: exit 0", rc == 0, out)
+
+
+def test_conflict_and_verify():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        init(src, vault)
+        sk = vault / ".claude/skills/wiki/SKILL.md"
+        write(sk, read(sk).replace("line two", "line two, the vault's way"))
+        write(src / "skills/wiki/SKILL.md", SKILL.replace("line two", "line two, the source's way"))
+        commit(src, "conflict")
+        rc, out = vendor(vault, "apply")
+        text = read(sk)
+        check("apply conflict: exit 1", rc == 1, out)
+        check("apply conflict: labelled markers in the file",
+              "<<<<<<< vault\n" in text and "||||||| source lite@" in text and ">>>>>>> source lite@" in text, text)
+        check("apply conflict: both versions present", "the vault's way" in text and "the source's way" in text)
+        check("apply conflict: the report says so", "Conflicts" in out, out)
+        rc, out = vendor(vault, "verify")
+        check("verify: fails on leftover markers", rc == 1 and ".claude/skills/wiki/SKILL.md" in out, out)
+        # Resolve by hand, keeping a Markdown setext heading, which uses a
+        # bare "=======" line and must not count as a marker.
+        write(sk, SKILL.replace("line two", "line two, resolved") + "\nTitle\n=======\n")
+        rc, out = vendor(vault, "verify")
+        check("verify: passes once resolved, setext heading allowed", rc == 0, out)
+
+
+def test_crlf_counts_as_unchanged():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        init(src, vault)
+        sk = vault / ".claude/skills/wiki/SKILL.md"
+        sk.write_bytes(sk.read_bytes().replace(b"\n", b"\r\n"))
+        write(src / "skills/wiki/SKILL.md", SKILL.replace("line two", "line two, newer"))
+        commit(src, "newer")
+        rc, out = vendor(vault, "apply")
+        check("CRLF copy: updated, not conflicted", rc == 0 and "line two, newer" in read(sk), out)
+
+
+def test_exclude_and_hold():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        init(src, vault)
+        cfg_path = vault / CONFIG
+        cfg = json.loads(read(cfg_path))
+        cfg["upstreams"][0]["exclude"].append(".claude/skills/save")
+        write(cfg_path, json.dumps(cfg))
+        write(src / "skills/save/SKILL.md", "changed\n")
+        commit(src, "save changed")
+        rc, out = vendor(vault, "apply")
+        check("exclude: the path is not touched", read(vault / ".claude/skills/save/SKILL.md") != "changed\n")
+        check("exclude: and the report names it", "excluded" in out, out)
+
+        cfg = json.loads(read(cfg_path))
+        cfg["upstreams"][0]["hold"] = "waiting for a decision"
+        write(cfg_path, json.dumps(cfg))
+        write(src / "skills/wiki/SKILL.md", "held change\n")
+        commit(src, "held")
+        rc, out = vendor(vault, "check")
+        check("hold: check reports it without counting an update", rc == 0 and "held at" in out, out)
+        rc, out = vendor(vault, "apply")
+        check("hold: apply skips it", rc == 0 and read(vault / ".claude/skills/wiki/SKILL.md") != "held change\n", out)
+
+
+def test_errors():
+    with tempfile.TemporaryDirectory() as d:
+        vault = new_vault(d)
+        rc, out = vendor(vault, "check")
+        check("check without a config: exit 2", rc == 2 and "init" in out, out)
+        rc, out = vendor(vault, "init", "--repo", str(pathlib.Path(d) / "missing"))
+        check("init from a missing source: exit 2", rc == 2, out)
+
+
+def main():
+    for t in (test_init, test_init_keeps_existing, test_init_refuses_plugin_checkout,
+              test_check_and_apply, test_conflict_and_verify, test_crlf_counts_as_unchanged,
+              test_exclude_and_hold, test_errors):
+        t()
+    print("\n{} passed, {} failed".format(PASSED[0], len(FAILED)))
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
