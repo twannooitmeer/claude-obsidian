@@ -308,7 +308,10 @@ def build(vault, config, since, wiki="wiki", use_gh=True):
     exclude = set(cfg["notes_exclude"])
     report = {"since": since, "prs": [], "repos": [], "warnings": []}
     gh_cmd = list(cfg["gh_command"])
-    gh = gh_cmd if use_gh and shutil.which(gh_cmd[0]) else None
+    # Resolve the program to its full path: on Windows CreateProcess does not apply PATHEXT,
+    # so a bare "gh" would not start gh.bat or gh.cmd shims that shutil.which finds.
+    found = shutil.which(gh_cmd[0]) if use_gh else None
+    gh = [found] + gh_cmd[1:] if found else None
     roots = load_file_roots()
 
     def add(item, entry, name):

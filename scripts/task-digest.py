@@ -81,6 +81,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
@@ -277,6 +278,8 @@ def github_states(refs, runner=None, cfg=None):
     if not refs:
         return {}
     gh = list((cfg or DEFAULTS)["gh_command"])
+    # Full path: on Windows CreateProcess does not apply PATHEXT, so a bare "gh" misses gh.cmd shims.
+    gh[0] = shutil.which(gh[0]) or gh[0]
     repos = sorted({(o, r) for o, r, _ in refs})
     parts, alias = [], {}
     for i, (o, r) in enumerate(repos):
