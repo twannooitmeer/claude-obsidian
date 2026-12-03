@@ -125,7 +125,7 @@ def local_commits(path, since):
 def pull_requests(gh, slug, since):
     """Merged since `since`, plus every open PR, through gh. None when gh fails."""
     rows = []
-    for state, extra in (("merged", ["--search", "merged:>=" + since[:10]]), ("open", [])):
+    for state, extra in (("merged", ["--search", "merged:" + since[:10] + "..*"]), ("open", [])):
         out = run([gh, "pr", "list", "--repo", slug, "--state", state, "--limit", "50",
                    "--json", "number,title,url,createdAt,mergedAt"] + extra)
         if out is None:
