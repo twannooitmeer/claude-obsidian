@@ -10,6 +10,7 @@ Usage:
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -238,6 +239,138 @@ def test_fallback_and_hint():
         assert_true("cli fallback warns on stderr", "no subfolder rule" in r.stderr)
         r = cli(t, "route", "concept", "Plain")
         assert_eq("no rules -> no warning", "", r.stderr)
+
+
+# ── rule features: slug-lower, exact tags, all, subfolder_from, hint ────────
+
+def test_name_slug_lower():
+    cfg = {"config": {"para": {"routes": {
+        "source": {"name": "slug-lower"}, "session": {"name": "slug"}}}}}
+    with vault(cfg) as t:
+        p = wm.load_config(Path(t))["config"]["para"]
+        assert_eq("slug-lower lowercases", "wiki/3. Resources/sources/an-essay-on-notes.md",
+                  wm.route(p, "source", "An Essay on Notes"))
+        assert_eq("slug still keeps case", "wiki/3. Resources/sources/An-Essay.md",
+                  wm.route(p, "session", "An Essay"))
+
+
+RULES = {"config": {"para": {"routes": {"project": {"subfolders": [
+    {"folder": "both", "all": ["domain/work", "client"]},
+    {"folder": "bare-client", "tags": ["=client"]},
+    {"folder": "mixed", "tags": ["domain/home"], "all": ["=status/live"]},
+    {"folder": "none"},
+]}}}}}
+
+
+def test_rule_exact_tag():
+    with vault(RULES) as t:
+        p = wm.load_config(Path(t))["config"]["para"]
+        assert_eq("=tag matches that tag", "wiki/1. Projects/bare-client/X.md",
+                  wm.route(p, "project", "X", ["client"]))
+        assert_eq("=tag does not match a child", "wiki/1. Projects/X.md",
+                  wm.route(p, "project", "X", ["client/example-co"]))
+        assert_eq("=tag in all is exact too", "wiki/1. Projects/X.md",
+                  wm.route(p, "project", "X", ["domain/home", "status/live/old"]))
+
+
+def test_rule_all_tags():
+    with vault(RULES) as t:
+        p = wm.load_config(Path(t))["config"]["para"]
+        assert_eq("all: every tag present", "wiki/1. Projects/both/X.md",
+                  wm.route(p, "project", "X", ["domain/work/ops", "client/example-co"]))
+        assert_eq("all: one missing falls through", "wiki/1. Projects/bare-client/X.md",
+                  wm.route(p, "project", "X", ["domain/workshop", "client"]))
+        assert_eq("all: one missing, nothing else", "wiki/1. Projects/X.md",
+                  wm.route(p, "project", "X", ["domain/work"]))
+        assert_eq("tags and all both hold", "wiki/1. Projects/mixed/X.md",
+                  wm.route(p, "project", "X", ["domain/home", "status/live"]))
+        assert_eq("tags hold, all does not", "wiki/1. Projects/X.md",
+                  wm.route(p, "project", "X", ["domain/home"]))
+
+
+DERIVE = {"config": {"para": {"routes": {"project": {"subfolders": [
+    {"folder": "work", "tags": ["client"], "subfolder_from": "client",
+     "aliases": {"example-long-name": "exl"}, "missing": "skip"},
+    {"folder": "work", "tags": ["domain/work"], "subfolder_from": "client"},
+    {"folder": "side", "tags": ["domain/side"], "subfolder_from": "client",
+     "missing": "use"},
+]}}}}}
+DERIVE_DIRS = ["wiki/1. Projects/work/alpha", "wiki/1. Projects/work/exl"]
+
+
+def test_subfolder_from_tag():
+    with vault(DERIVE, DERIVE_DIRS) as t:
+        p = wm.load_config(Path(t))["config"]["para"]
+        v = Path(t)
+        assert_eq("derived from client/ tag", "wiki/1. Projects/work/alpha/X.md",
+                  wm.route(p, "project", "X", ["client/alpha"], vault=v))
+        assert_eq("alias maps the tag value", "wiki/1. Projects/work/exl/X.md",
+                  wm.route(p, "project", "X", ["client/example-long-name"], vault=v))
+        assert_eq("first existing in sorted order", "wiki/1. Projects/work/alpha/X.md",
+                  wm.route(p, "project", "X", ["client/zeta", "client/alpha"], vault=v))
+        assert_eq("deeper tag uses its first segment", "wiki/1. Projects/work/alpha/X.md",
+                  wm.route(p, "project", "X", ["client/alpha/phase-2"], vault=v))
+        assert_eq("missing skip: next rule; missing parent: rule folder",
+                  "wiki/1. Projects/work/X.md",
+                  wm.route(p, "project", "X", ["client/beta", "domain/work"], vault=v))
+        assert_eq("missing skip and no other rule: route root", "wiki/1. Projects/X.md",
+                  wm.route(p, "project", "X", ["client/beta"], vault=v))
+        assert_eq("missing use: absent folder used", "wiki/1. Projects/side/beta/X.md",
+                  wm.route(p, "project", "X", ["domain/side", "client/beta"], vault=v))
+        assert_eq("without vault= nothing exists", "wiki/1. Projects/work/X.md",
+                  wm.route(p, "project", "X", ["client/alpha", "domain/work"]))
+        assert_eq("path segments in a tag value stay inside",
+                  "wiki/1. Projects/side/X.md",
+                  wm.route(p, "project", "X", ["domain/side", "client/.."], vault=v))
+        r = cli(t, "route", "project", "X", "--tags", "client/alpha")
+        assert_eq("cli checks folders in the vault", "wiki/1. Projects/work/alpha/X.md",
+                  r.stdout.strip())
+        assert_eq("cli settled: no warning", "", r.stderr)
+
+
+def test_unsettled_hint():
+    with vault(DERIVE, DERIVE_DIRS) as t:
+        r = cli(t, "route", "project", "X", "--tags", "domain/work,client/beta")
+        assert_eq("unsettled rc 0", 0, r.returncode)
+        assert_eq("unsettled path is the parent", "wiki/1. Projects/work/X.md",
+                  r.stdout.strip())
+        assert_true("unsettled warns on stderr", "no subfolder for this note under "
+                    "wiki/1. Projects/work/" in r.stderr, r.stderr)
+        r = cli(t, "route", "project", "X", "--tags", "domain/work")
+        assert_true("no client tag at all is unsettled too", "no subfolder for this note"
+                    in r.stderr, r.stderr)
+        p = wm.load_config(Path(t))["config"]["para"]
+        _, matched, settled = wm.route_detail(p, "project", "X", ["domain/work"], Path(t))
+        assert_eq("route_detail reports matched, unsettled", (True, False),
+                  (matched, settled))
+
+
+def test_templates_vendored_under_claude_skills():
+    with vault() as t:
+        root = Path(t)
+        (root / "scripts").mkdir()
+        shutil.copy(str(HELPER), str(root / "scripts" / "wiki-mode.py"))
+        tdir = root / ".claude" / "skills" / "wiki-mode" / "templates" / "para"
+        tdir.mkdir(parents=True)
+        (tdir / "project.md").write_text("---\ntype: project\n---\n", encoding="utf-8")
+        r = subprocess.run([sys.executable, str(root / "scripts" / "wiki-mode.py"),
+                            "templates"], capture_output=True, text=True, timeout=10)
+        assert_eq("vendored templates rc 0", 0, r.returncode)
+        assert_eq("vendored templates listed",
+                  ".claude/skills/wiki-mode/templates/para/project.md", r.stdout.strip())
+        # A script with no skills/ next to it finds the vault's vendored copy.
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "scripts").mkdir()
+            script = Path(other) / "scripts" / "wiki-mode.py"
+            shutil.copy(str(HELPER), str(script))
+            r = subprocess.run([sys.executable, str(script), "--vault", t, "templates"],
+                               capture_output=True, text=True, timeout=10)
+            assert_eq("vault .claude/skills templates listed",
+                      ".claude/skills/wiki-mode/templates/para/project.md",
+                      r.stdout.strip())
+            r = subprocess.run([sys.executable, str(script), "--vault", other, "templates"],
+                               capture_output=True, text=True, timeout=10)
+            assert_eq("no templates anywhere exit 2", 2, r.returncode)
 
 
 def test_legacy_v1_mode_json():
