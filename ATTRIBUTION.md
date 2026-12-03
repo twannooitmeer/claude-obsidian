@@ -25,18 +25,11 @@ These snippets are distributed under the GPL-2.0 license. Per GPL-2.0 terms, any
 
 ---
 
-## Obsidian Plugins (pre-installed)
+## Obsidian community plugins
 
-The following Obsidian community plugins ship with this vault as pre-installed binaries. They are the property of their respective authors and are distributed here solely to reduce setup friction. Users should verify license terms via each plugin's repository.
-
-| Plugin | Author | Repository |
-|--------|--------|-----------|
-| Calendar | Liam Cain | https://github.com/liamcain/obsidian-calendar-plugin |
-| Thino | Boninall (Quorafind) | https://github.com/Quorafind/Obsidian-Thino |
-| Obsidian Excalidraw | Zsolt Viczian | https://github.com/zsviczian/obsidian-excalidraw-plugin |
-| Obsidian Banners | Danny Hernandez | https://github.com/noatpad/obsidian-banners |
-
-`obsidian-excalidraw-plugin/main.js` is **not** included in this repository. It is downloaded automatically by `bin/setup-vault.sh` from the plugin's official GitHub releases.
+Upstream v1.9.2 shipped Calendar, Thino, Excalidraw and Banners pre-installed. This line no
+longer bundles any community plugin; `skills/wiki/references/plugins.md` recommends some, to
+be installed from Obsidian's own plugin browser under their authors' licences.
 
 ---
 
@@ -44,5 +37,9 @@ The following Obsidian community plugins ship with this vault as pre-installed b
 
 **Author:** AgriciDaniel / AI Marketing Hub
 **License:** MIT (see [LICENSE](LICENSE))
-**Repository (public canonical):** https://github.com/AgriciDaniel/claude-obsidian
-**Community early-access mirror (Pro):** https://github.com/AI-Marketing-Hub
+**Repository:** https://github.com/AgriciDaniel/claude-obsidian
+
+The `lite` line (`obsidian-claude-wiki`, https://github.com/twannooitmeer/claude-obsidian) is a
+fork of claude-obsidian v1.9.2, maintained by Twan Nooitmeer under the same MIT licence. The
+skills, templates, hooks and most of the documented patterns originate in AgriciDaniel's
+work; what this line changed is listed in `CHANGELOG.md` from 1.10.0.

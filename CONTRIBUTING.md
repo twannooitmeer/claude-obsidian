@@ -1,160 +1,66 @@
-# Contributing to claude-obsidian
+# Contributing
 
-Thanks for your interest in improving this plugin. claude-obsidian is a small, focused project; contributions that match its philosophy land quickly.
+This is the `lite` line of claude-obsidian, published as the `obsidian-claude-wiki` plugin.
+Read [FORK.md](FORK.md) first: its six rules decide most questions about a change. The working
+rules for any agent or person are in [AGENTS.md](AGENTS.md), "Part 2".
 
-## Philosophy
+## Where to send changes
 
-Three constraints shape every change:
+Pull requests go to [twannooitmeer/claude-obsidian](https://github.com/twannooitmeer/claude-obsidian),
+base branch `lite`. A change that would also help the original project can be offered there
+separately; this line does not merge upstream wholesale (FORK.md, "Taking changes from
+upstream").
 
-1. **Read before write.** Every contribution starts by reading the affected files, their tests, and their callers. Removals break assumptions as often as additions.
-2. **Smallest unit that works.** No speculative abstraction. Complexity is earned, not anticipated. Three real callers minimum before an abstraction lands.
-3. **Failure is the spec.** Every new failure mode needs explicit handling. Untrusted input, network calls, and state changes need an explicit blast-radius answer.
+For anything larger than a fix or a doc correction, open an issue first with the problem,
+the proposed change and what it could break.
 
-The full kernel lives in [`/best-practices`](https://github.com/AgriciDaniel/best-practices) (composable Claude Code skill). The pre-commit verifier agent at [`agents/verifier.md`](agents/verifier.md) enforces it for non-trivial changes.
+## The constraints
 
-## Workflow
+- Skills are Markdown. A skill never needs a package installed to run.
+- Helpers are standard library only: Python 3.8 or later, or bash that runs in Git Bash. No
+  `pip install`, no model, no index, no local service, no `flock`, no GNU-only flags.
+- It must work on native Windows, macOS, Linux and in a cloud clone, with and without git.
+- Folder names and routing come from `.vault-meta/mode.json`, not from paths in code.
+- Nothing private: no client or employer names, hostnames, personal paths or credentials, in
+  code, docs, tests or commit messages.
+- No em-dashes.
 
-### 1. Open an issue first (for non-trivial changes)
-
-For typo fixes, doc clarifications, or single-line changes, skip straight to a PR. For anything bigger:
-
-- Open an issue using the bug-report or feature-request template
-- Describe the problem, the proposed change, and the blast radius
-- Wait for a thumbs-up before investing time
-
-### 2. Fork + branch
-
-Contributions are accepted on the public canonical repo. Fork [`AgriciDaniel/claude-obsidian`](https://github.com/AgriciDaniel/claude-obsidian) on GitHub, then:
+## Working
 
 ```bash
-git clone https://github.com/<your-username>/claude-obsidian.git
+git clone https://github.com/twannooitmeer/claude-obsidian.git
 cd claude-obsidian
-git checkout -b your-feature-name
+git checkout lite
+git checkout -b fix/short-name
 ```
 
-> ℹ️ The public repo (`AgriciDaniel/claude-obsidian`) is the canonical source of truth. Raise all PRs against it. AI Marketing Hub Pro members working from the early-access mirror (`AI-Marketing-Hub/claude-obsidian`) should target the public canonical too, so contributions land in one place.
+Read the files you change, their tests and their callers. Prefer the smallest change that
+works, and delete what it supersedes.
 
-Branch names: `fix/...`, `feat/...`, `docs/...`, `refactor/...`.
+A new helper, hook or behaviour comes with a test in `tests/test_<name>.py` (or `.sh`). Tests
+are hermetic: they build throwaway folders and repositories, never touch the network, and
+finish in seconds.
 
-### 3. Set up locally
-
-The plugin runs anywhere Claude Code runs. For development:
+## Before the pull request
 
 ```bash
-# Run the hermetic test suite — required before submitting a PR
-make test
-
-# Optionally provision the v1.7 retrieval pipeline (requires consent for API egress)
-bash bin/setup-retrieve.sh
-
-# Optionally pick a methodology mode for testing the v1.8 routing
-bash bin/setup-mode.sh
+make test                     # every tests/test_*.py and tests/test_*.sh
+claude plugin validate .      # the manifests
 ```
 
-### 4. Make the change
+CI runs the same suite on Ubuntu, macOS and Windows (Git Bash), and on Python 3.8.
 
-Follow the six-cut kernel:
-- Read every file you're touching
-- Name new identifiers like the next reader is hostile
-- Smallest unit that works
-- Delete more than you add (when superseding)
-- Evidence over intuition (tests for new behavior)
-- Failure-mode + undo plan documented
+Add a line to the top section of [CHANGELOG.md](CHANGELOG.md). If you change the version,
+change it in both `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`.
 
-If you add a new skill, agent, script, or hook, also add a test under `tests/`. The 9 hermetic test suites are the project's safety net.
-
-### 5. Run the tests
-
-```bash
-make test
-```
-
-All 9 suites must pass (~1240 assertions). Tests are hermetic: no network, no ollama, no Anthropic API. If your change adds a network call, gate it behind a `--consent`/`--allow-egress`/env-var pattern matching `scripts/contextual-prefix.py` or `scripts/tiling-check.py`.
-
-### 6. Run the verifier (optional but recommended)
-
-For multi-file changes:
-
-```bash
-# After git add, before git commit, dispatch the verifier agent
-# (Claude Code: invoke agents/verifier.md on the staged diff)
-```
-
-The verifier applies the six-cut + agent kernel to your staged diff and returns findings in BLOCKER / HIGH / MEDIUM / LOW tiers. Address BLOCKER + HIGH before committing.
-
-### 7. Commit
-
-Commit message convention (Conventional Commits):
-
-```
-<type>(<scope>): <short description>
-
-<longer body if needed>
-```
-
-Types: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `perf`, `style`.
-
-Example:
-```
-fix(wiki-mode): close path-traversal in route_path safe_name
-
-Sanitize routing input via safe_name() before string-concat into
-the vault-relative path. Adds 9 hermetic test assertions for traversal
-vectors. Closes audit finding S1.
-```
-
-### 8. Update CHANGELOG.md
-
-Add an entry under `## [Unreleased]` (create the section if needed). Follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format:
-
-```markdown
-## [Unreleased]
-
-### Added
-- Description of new feature
-
-### Fixed
-- Description of bug fix
-```
-
-The maintainer will move your entry to a versioned section at release time.
-
-### 9. Open a PR
-
-Use the PR template. Required fields:
-- What changed
-- Why
-- How it was tested (paste `make test` output if relevant)
-- Audit/verifier results if applicable
-
-PRs are reviewed against the kernel. Expect feedback on naming, scope, and failure-mode coverage.
-
-## Testing standards
-
-- **Hermetic.** No network, no external services, no user-specific environment.
-- **Fast.** The full suite runs in under a minute.
-- **Deterministic.** Same input → same output, every time.
-- **Documented.** Every test asserts a named behavior, not a coincidence.
-
-If you can't make your test hermetic, ask in the issue whether a mocked alternative is acceptable.
-
-## What we will NOT merge
-
-- Code without tests for new behavior
-- Speculative abstractions (no real callers yet)
-- Network calls without an explicit consent gate
-- Path construction from user input without sanitization (see `scripts/wiki-mode.py:safe_name`)
-- Skills/agents that shell out without documenting the failure mode
-- Anything that breaks the existing test suite without a documented reason
+In the pull request, say what changed, why, and how it was tested, and what you could not
+test (for example a PowerShell script without a Windows machine).
 
 ## Security
 
-Found a vulnerability? Do NOT open a public issue. See [SECURITY.md](SECURITY.md) for disclosure.
+Do not open a public issue for a vulnerability; see [SECURITY.md](SECURITY.md).
 
-## License
+## Licence
 
-By contributing, you agree your contributions are licensed under the [MIT License](LICENSE).
-
-## Code of Conduct
-
-Participation is governed by the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
+By contributing you agree that your contribution is licensed under the [MIT licence](LICENSE).
+Participation follows the [Code of Conduct](CODE_OF_CONDUCT.md).
