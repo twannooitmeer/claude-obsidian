@@ -33,7 +33,7 @@ This line keeps the earlier shape and builds on it.
 
 | Branch | What it is |
 |---|---|
-| `lite` | This line, the default branch. Plugin version 1.11.0. |
+| `lite` | This line, the default branch. Plugin version 1.12.0. |
 | `main` | A mirror of upstream `main` as of v2.1.0, kept for reference and upstream pull requests. Not for this line's work. |
 | `upstream` (remote) | Upstream's repository. Nothing from this line is ever pushed or proposed there. |
 
@@ -54,13 +54,13 @@ Generic, vault types A to F) stay; PARA becomes the default.
 
 ## State of this branch
 
-Plugin `obsidian-claude-wiki` 1.11.0, on `lite`. Roadmap waves 0 to 3 and the "Later" list are
+Plugin `obsidian-claude-wiki` 1.12.0, on `lite`. Roadmap waves 0 to 3 and the "Later" list are
 built (see `ROADMAP.md` and `CHANGELOG.md`): `vault-search`, PARA routing from
 `.vault-meta/mode.json`, the scripted fold and log rotation, locks that run without `flock`,
 `vault-doctor`, `vendor.py`, device profiles, file roots, device setup, recent-work ingest,
 task notes, sub-session briefs, a routine pack, and CI on Windows, macOS and Linux. Hybrid
 retrieval, the bundled community plugins and upstream's per-tool rule files are gone;
-auto-commit is opt-in. 1.11.0 closed the gaps the first adopting vault found (router rules, `hide_paths`, the fold's failure comparison, the Windows `python` fallback). `make test` passes on macOS. DragonScale (addresses and tiling) sits in
+auto-commit is opt-in. 1.11.0 closed the gaps the first adopting vault found (router rules, `hide_paths`, the fold's failure comparison, the Windows `python` fallback). 1.12.0 made every helper cover what that vault's own copy did, and added `vendor.py drift`, so a vault vendors the files byte for byte and a test fails on drift. `make test` passes on macOS. DragonScale (addresses and tiling) sits in
 `extras/` and is off.
 
 ## Next

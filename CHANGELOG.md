@@ -2,6 +2,53 @@
 
 All notable changes to claude-obsidian and, from 1.10.0, to its `lite` line (`obsidian-claude-wiki`). Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
 
+## [1.12.0] - 2026-12-03
+
+One shared copy. The first adopting vault still kept its own versions of the fold, device
+profiles, the task digest, recent-work ingest, device setup and the refresh tool. Each of those
+now does everything the vault's version did, with the vault's specifics in config under
+`.vault-meta/`, so a vault can vendor the files byte for byte and keep only config.
+
+### Added
+
+- **`scripts/vendor.py drift`**: lists every vendored file that differs from the recorded base and
+  is not named, with a reason, in an allow-list (`vendor-allow.json` beside the ledger). Exit 1 on
+  undeclared drift or a stale allow entry. A vault runs it in its tests so drift cannot go
+  unnoticed. `--offline` reads a local repository or a cache clone.
+- `vendor.py`: `forbid_regex` and `forbid` checks with a `why`; a path that is a bare string; an
+  entry without `track` means `latest-tag`; the default root is the folder above the script when
+  the ledger is there.
+- **`.vault-meta/fold.json`** for `scripts/wiki-fold.py`: `base`, `merge`, `check_cmd` (with
+  `{python}`), `fail_pattern`, `check_only_with_publish`, `related`. Flags win over the file and
+  `WIKI_FOLD_MERGE` wins over its `merge`. An unknown key stops the run before anything is written.
+- **Device profiles**: `hot_budget` (`budget`, `ceiling`, `advice`) turns on a warning when the hot
+  cache is over its word budget; `hidden_label` per profile names the hidden notes in the notice.
+  The script works under any file name and from any folder.
+- **`scripts/task-digest.py`** is the fuller engine: it reads GitHub to see whether a task's pull
+  request merged, keeps a history, writes a digest note and can publish it. Configured in
+  `.vault-meta/task-digest.config.json`.
+- **`scripts/recent-work.py`** discovers repositories under a `dev-repos` root when no list is
+  given, can list the account's own pull requests, and has `--text`.
+- **`scripts/device-setup.py`**: `status`, `register-machine`, `restore-profile` (a tracked
+  Obsidian profile), `wizard`, configured in `.vault-meta/device-setup.json`.
+  `detect-transport.sh --root DIR`.
+
+### Changed
+
+- `task-digest.py` replaces the earlier overdue and stale report; its output format is new.
+- `recent-work.py` JSON keys are `project_notes` and `warnings`, with a top-level `prs`. Notes are
+  matched by whole word, project notes first.
+- `vendor.py` reports and conflict markers say "upstream"; `verify` still accepts the old markers.
+- `device-profile.py` no longer uses `argparse`; an unknown command exits 2.
+
+### Fixed
+
+- `wiki-fold.py`: the default fail pattern counted unittest's `FAILED (failures=N)` summary line
+  as a test, so a run where only that count changed was refused.
+- `recent-work.py` and `task-digest.py` launch `gh` by its resolved path, so a `.bat` or `.cmd`
+  shim works on Windows, and the pull request search no longer passes a `>` that `cmd` reads as a
+  redirect.
+
 ## [1.11.0] - 2026-12-03
 
 What the first real vault to adopt 1.10.0 could not yet take from the plugin. Every item is
