@@ -2,7 +2,46 @@
 
 All notable changes to claude-obsidian and, from 1.10.0, to its `lite` line (`obsidian-claude-wiki`). Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
 
-## [1.10.0] - unreleased (the lite line)
+## [1.11.0] - 2026-12-03
+
+What the first real vault to adopt 1.10.0 could not yet take from the plugin. Every item is
+configuration or an option; no default changed except where it says so.
+
+### Added
+
+- **Router (`scripts/wiki-mode.py`)**, all set in `.vault-meta/mode.json`:
+  - `"name": "slug-lower"` on a route: a hyphenated, lowercase file name. `slug` still keeps case.
+  - A rule tag written `"=tag"` matches that tag only, not the tags under it.
+  - `"all": [...]` on a rule needs every tag; `tags` still needs any one.
+  - `"subfolder_from": "<namespace>"` takes the subfolder from a tag's value (`client/acme` gives
+    `acme`), with an optional `"aliases"` map. `"missing"` says what to do when that folder does
+    not exist: `parent` (default, with a warning), `skip` or `use`. The router never creates folders.
+  - A note that falls back to the parent folder gets a warning on stderr and exit 0, so a project
+    filed without its client folder is noticed.
+  - `templates` also finds the templates when the skills are vendored under `.claude/skills/`.
+- **Device profiles** (`bin/vault-search`, `scripts/device-profile.py`): `hide_paths`, an exact,
+  case-sensitive path prefix from the vault root, next to `hide_folders`. A note whose `project:`
+  links to a hidden note is hidden too, one step deep, and passages that link to it are left out
+  and counted. `show` lists the paths. Ranking is unchanged.
+- **`scripts/wiki-fold.py`**: `--fail-pattern`, and `WIKI_FOLD_MERGE=1` to make `--merge` the
+  default for unattended runs (`--no-merge` overrides).
+- `tests/test_python_fallback.py`.
+
+### Changed
+
+- **`wiki-fold.py --check-cmd`** compares which tests fail before and after the fold. Only a new
+  failure blocks, so a suite that was already red for another reason no longer stops a fold. A
+  check that passed before and fails after still blocks.
+- `scripts/detect-transport.sh`, `scripts/wiki-lock.sh` and `bin/setup-mode.sh` use the first of
+  `python3`, `python`, `py` that actually runs, for Windows under Git Bash.
+
+### Fixed
+
+- `mint_zettel_id` returned the same ID for rapid calls on a coarse clock (Windows).
+- `vault-doctor`: a note name with a dot in it is no longer read as a file extension, and a
+  `[[Note\|alias]]` link inside a table resolves.
+
+## [1.10.0] - 2026-12-03 (the lite line)
 
 The first release of the `lite` line, published as the `obsidian-claude-wiki` plugin. It
 branches from upstream v1.9.2 (`cb93ff6`), before upstream rebuilt its skills around a Python
