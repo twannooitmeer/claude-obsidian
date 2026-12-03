@@ -33,7 +33,7 @@ This line keeps the earlier shape and builds on it.
 
 | Branch | What it is |
 |---|---|
-| `lite` | This line, the default branch. Plugin version 1.12.0. |
+| `lite` | This line, the default branch. Plugin version 1.12.1. |
 | `main` | A mirror of upstream `main` as of v2.1.0, kept for reference and upstream pull requests. Not for this line's work. |
 | `upstream` (remote) | Upstream's repository. Nothing from this line is ever pushed or proposed there. |
 
@@ -54,7 +54,7 @@ Generic, vault types A to F) stay; PARA becomes the default.
 
 ## State of this branch
 
-Plugin `obsidian-claude-wiki` 1.12.0, on `lite`. Roadmap waves 0 to 3 and the "Later" list are
+Plugin `obsidian-claude-wiki` 1.12.1, on `lite`. Roadmap waves 0 to 3 and the "Later" list are
 built (see `ROADMAP.md` and `CHANGELOG.md`): `vault-search`, PARA routing from
 `.vault-meta/mode.json`, the scripted fold and log rotation, locks that run without `flock`,
 `vault-doctor`, `vendor.py`, device profiles, file roots, device setup, recent-work ingest,

@@ -2,6 +2,15 @@
 
 All notable changes to claude-obsidian and, from 1.10.0, to its `lite` line (`obsidian-claude-wiki`). Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
 
+## [1.12.1] - 2026-12-03
+
+### Fixed
+
+- `bin/vault-search` uses the profile's `hidden_label` in its "left out" line, as
+  `device-profile.py` already did. Ranking is unchanged.
+- `scripts/device-setup.py` finds its helpers under an importable name too (`device_profile.py`),
+  for a vault that vendors them that way.
+
 ## [1.12.0] - 2026-12-03
 
 One shared copy. The first adopting vault still kept its own versions of the fold, device
