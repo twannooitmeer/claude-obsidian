@@ -1,0 +1,65 @@
+filters:
+  and:
+    - file.inFolder("wiki/tasks")
+    - type == "task"
+formulas:
+  days_left: if(due, (date(due) - today()).days, "")
+  age: (today() - date(created)).days
+properties:
+  note.project:
+    displayName: Project
+  note.status:
+    displayName: Status
+  note.due:
+    displayName: Due
+  note.session:
+    displayName: From session
+  formula.days_left:
+    displayName: Days left
+  formula.age:
+    displayName: Open (days)
+views:
+  - type: table
+    name: Open by project
+    filters: status == "pending"
+    groupBy:
+      property: project
+      direction: ASC
+    order:
+      - file.name
+      - due
+      - formula.days_left
+      - formula.age
+      - session
+    sort:
+      - property: due
+        direction: ASC
+  - type: table
+    name: Due soon
+    filters:
+      and:
+        - status == "pending"
+        - due
+        - date(due) <= today() + "7 days"
+    order:
+      - file.name
+      - due
+      - formula.days_left
+      - project
+    sort:
+      - property: due
+        direction: ASC
+  - type: table
+    name: Recently closed
+    filters:
+      and:
+        - status != "pending"
+        - date(updated) >= today() - "14 days"
+    order:
+      - file.name
+      - status
+      - updated
+      - project
+    sort:
+      - property: updated
+        direction: DESC
