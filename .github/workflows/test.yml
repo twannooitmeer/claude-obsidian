@@ -92,9 +92,10 @@ jobs:
         run: |
           export CLAUDE_CONFIG_DIR="$(mktemp -d)"
           claude plugin marketplace add "$PWD"
-          claude plugin install obsidian-claude-wiki@twannooitmeer
+          MP="$(python3 -c "import json; print(json.load(open('.claude-plugin/marketplace.json'))['name'])")"
+          claude plugin install "obsidian-claude-wiki@$MP"
           claude plugin list | tee /tmp/plugins.txt
-          grep -q "obsidian-claude-wiki@twannooitmeer" /tmp/plugins.txt
+          grep -q "obsidian-claude-wiki@$MP" /tmp/plugins.txt
           grep -q "enabled" /tmp/plugins.txt
 
       - name: Doctor runs from the plugin layout
