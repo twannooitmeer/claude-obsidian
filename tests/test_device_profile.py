@@ -170,6 +170,122 @@ class TestCommands(Vault):
         self.assertEqual(self.run_script("assign", "nope", "--host", "x").returncode, 2)
 
 
+class TestHotBudget(Vault):
+    def test_hot_words_skips_frontmatter(self):
+        self.assertEqual(dp.hot_words("---\na: b c d\n---\none two\n"), 2)
+        self.assertEqual(dp.hot_words("one two three"), 3)
+
+    def test_no_warning_without_the_key(self):
+        self.assertNotIn("WARNING", dp.session_start(self.root, "home-desktop"))
+
+    def test_warns_over_the_ceiling_on_any_device(self):
+        config = json.loads(json.dumps(CONFIG))
+        config["hot_budget"] = {"budget": 5, "ceiling": 8}
+        self.write_config(config)
+        for host in ("home-desktop", "work-laptop"):
+            out = dp.session_start(self.root, host)
+            n = dp.hot_words(HOT)
+            self.assertTrue(out.endswith(
+                "\nWARNING: hot.md is %d words, over its ~5-word budget (ceiling 8). %s"
+                % (n, dp.DEFAULT_ADVICE)), out)
+
+    def test_quiet_at_the_ceiling_and_advice_is_configurable(self):
+        n = dp.hot_words(HOT)
+        config = json.loads(json.dumps(CONFIG))
+        config["hot_budget"] = {"budget": n, "advice": "Fold it."}
+        self.write_config(config)
+        self.assertNotIn("WARNING", dp.session_start(self.root, "home-desktop"))
+        config["hot_budget"]["ceiling"] = n - 1
+        self.write_config(config)
+        self.assertTrue(dp.session_start(self.root, "home-desktop").endswith("Fold it."))
+
+    def test_an_unusable_budget_is_ignored(self):
+        for bad in ("500", {"ceiling": 1}, {"budget": "many"}, None):
+            config = json.loads(json.dumps(CONFIG))
+            config["hot_budget"] = bad
+            self.write_config(config)
+            self.assertEqual(dp.session_start(self.root, "home-desktop"), HOT)
+
+
+class TestNotice(Vault):
+    def test_default_label(self):
+        out = dp.session_start(self.root, "work-laptop")
+        self.assertTrue(out.startswith(
+            "Device profile: work (work-laptop). Work device. Notes it hides are left out"))
+
+    def test_hidden_label_names_the_notes(self):
+        config = json.loads(json.dumps(CONFIG))
+        config["profiles"]["work"]["hidden_label"] = "Private notes"
+        self.write_config(config)
+        out = dp.session_start(self.root, "work-laptop")
+        self.assertIn("Work device. Private notes are left out of this hot cache", out)
+
+
+class TestUnderAnyName(Vault):
+    """A vault may vendor the file as scripts/device_profile.py and import it."""
+
+    def setUp(self):
+        Vault.setUp(self)
+        os.makedirs(os.path.join(self.root, "scripts"))
+        self.copy = os.path.join(self.root, "scripts", "device_profile.py")
+        shutil.copyfile(SCRIPT, self.copy)
+
+    def test_imported_as_a_module(self):
+        sys.path.insert(0, os.path.dirname(self.copy))
+        self.addCleanup(sys.path.remove, os.path.dirname(self.copy))
+        sys.modules.pop("device_profile", None)
+        self.addCleanup(sys.modules.pop, "device_profile", None)
+        import device_profile
+        self.assertEqual(device_profile.load(self.root, "work-laptop").name, "work")
+
+    def test_finds_its_vault_from_outside_it(self):
+        outside = tempfile.mkdtemp(prefix="device-profile-cwd-")
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        e = dict(os.environ, VAULT_DEVICE_NAME="work-laptop")
+        r = subprocess.run([sys.executable, self.copy, "session-start"], cwd=outside,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True, env=e)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Dock order open.", r.stdout)
+        self.assertNotIn("Pension", r.stdout)
+
+    def test_the_working_directory_wins(self):
+        other = tempfile.mkdtemp(prefix="device-profile-other-")
+        self.addCleanup(shutil.rmtree, other, ignore_errors=True)
+        os.makedirs(os.path.join(other, "wiki"))
+        with open(os.path.join(other, "wiki", "hot.md"), "w") as fh:
+            fh.write("# Other vault\n")
+        r = subprocess.run([sys.executable, self.copy, "session-start"], cwd=other,
+                           stdout=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.stdout, "# Other vault\n")
+
+
+class TestArguments(Vault):
+    def test_stdlib_without_argparse(self):
+        allowed = {"json", "os", "re", "socket", "sys"}
+        with open(SCRIPT, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith("import ") or (line.startswith("from ") and " import " in line):
+                    self.assertIn(line.split()[1].split(".")[0], allowed, line)
+
+    def test_option_forms(self):
+        self.assertEqual(dp.parse_args(["assign", "work", "--host=x", "--root", "r"]),
+                         ("assign", "work", "r", "x"))
+        self.assertEqual(dp.parse_args([]), ("show", None, None, None))
+
+    def test_bad_arguments_exit_2(self):
+        for argv in (["bogus"], ["--nope"], ["--host"], ["show", "extra"]):
+            r = self.run_script(*argv)
+            self.assertEqual(r.returncode, 2, argv)
+            self.assertIn("device-profile:", r.stderr)
+
+    def test_help(self):
+        r = self.run_script("--help")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("session-start", r.stdout)
+
+
 class TestAgreementWithSearch(Vault):
     """bin/vault-search repeats the hiding rules; both must agree."""
 
