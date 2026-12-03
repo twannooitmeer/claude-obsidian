@@ -89,7 +89,8 @@
 #   EXIT trap, and reaped by any waiter once it is older than META_STALE_SEC
 #   (30s; every command finishes in well under a second). Only that fallback
 #   and the per-path lockfiles use age-based staleness. Process start-up is
-#   slow there, so a waiter gives up after META_WAIT_SEC=30 instead of 5.
+#   slow there, so with that fallback a waiter gives up after META_WAIT_SEC=30
+#   instead of 5.
 #   `release` takes no meta-lock on any platform: it is one `rm -f`, and taking
 #   the meta-lock let a crowd of retrying acquirers starve the one release they
 #   were all waiting for. Path validation also runs before the meta-lock, so
@@ -112,7 +113,9 @@ META_WAIT_SEC=5
 MYPID=$$
 case "${OSTYPE:-}" in
   msys*|cygwin*)
-    META_WAIT_SEC=30
+    # Only the lockfile fallback is slow (a python start-up per poll); a real
+    # flock keeps the 5s.
+    command -v flock >/dev/null 2>&1 || META_WAIT_SEC=30
     [ -r "/proc/$$/winpid" ] && read -r MYPID < "/proc/$$/winpid"
     ;;
 esac
