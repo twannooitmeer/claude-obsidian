@@ -88,7 +88,15 @@
 #   lockfile (O_CREAT|O_EXCL on ${META_LOCK}.held) removed by the subshell's
 #   EXIT trap, and reaped by any waiter once it is older than META_STALE_SEC
 #   (30s; every command finishes in well under a second). Only that fallback
-#   and the per-path lockfiles use age-based staleness.
+#   and the per-path lockfiles use age-based staleness. Process start-up is
+#   slow there, so a waiter gives up after META_WAIT_SEC=30 instead of 5.
+#   `release` takes no meta-lock on any platform: it is one `rm -f`, and taking
+#   the meta-lock let a crowd of retrying acquirers starve the one release they
+#   were all waiting for. Path validation also runs before the meta-lock, so
+#   the lock is held only for the few file operations that need it.
+#   Liveness for clear-stale: `kill -0` only sees MSYS processes under Git
+#   Bash, so there acquire records the Windows pid (/proc/$$/winpid) and
+#   clear-stale asks Windows (OpenProcess via python3 ctypes) whether it lives.
 
 set -euo pipefail
 
@@ -98,6 +106,16 @@ LOCK_DIR="${META_DIR}/locks"
 META_LOCK="${META_DIR}/.wiki-lock.meta"
 STALE_AFTER_SEC=60
 META_STALE_SEC=30
+META_WAIT_SEC=5
+# The pid written into a lockfile. Under Git Bash, the Windows pid, so that
+# is_alive can ask Windows about it (MSYS pids mean nothing to OpenProcess).
+MYPID=$$
+case "${OSTYPE:-}" in
+  msys*|cygwin*)
+    META_WAIT_SEC=30
+    [ -r "/proc/$$/winpid" ] && read -r MYPID < "/proc/$$/winpid"
+    ;;
+esac
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 die() { echo "ERR: $1" >&2; exit "${2:-2}"; }
@@ -165,8 +183,23 @@ sys.stdout.write("INSIDE" if common == root else "OUTSIDE")
 now_epoch() { date +%s; }
 
 is_alive() {
-  # kill -0 returns 0 if process exists and we can signal it
-  kill -0 "$1" 2>/dev/null
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) ;;
+    *) kill -0 "$1" 2>/dev/null; return ;;  # 0 if the process exists
+  esac
+  # Git Bash: lockfiles hold Windows pids, which kill -0 cannot see. Ask Windows.
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 -c '
+import ctypes, sys
+k = ctypes.windll.kernel32
+h = k.OpenProcess(0x1000, False, int(sys.argv[1]))  # PROCESS_QUERY_LIMITED_INFORMATION
+if not h:
+    sys.exit(0 if k.GetLastError() == 5 else 1)  # access denied: it exists
+code = ctypes.c_ulong()
+ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+k.CloseHandle(h)
+sys.exit(0 if ok and code.value == 259 else 1)  # 259: STILL_ACTIVE
+' "$1" 2>/dev/null
 }
 
 # Exclusive flock(2) on fd 9, waiting at most $1 seconds. Exit 0 on success,
@@ -226,7 +259,7 @@ while True:
 }
 
 # Atomic meta-lock wrapper. Funcs that mutate LOCK_DIR call under this lock so
-# acquire/release/clear-stale don't race against each other.
+# acquire and clear-stale do not race each other (release is a lone rm -f).
 with_meta_lock() {
   ensure_dirs
   # Lock fd 9 under bash's redirect; meta lock is short-lived per command.
@@ -235,7 +268,7 @@ with_meta_lock() {
   (
     meta_held=""
     trap '[ -n "$meta_held" ] && rm -f "${META_LOCK}.held"' EXIT
-    lock_fd9 5 || die "could not acquire meta-lock within 5s" 1
+    lock_fd9 "$META_WAIT_SEC" || die "could not acquire meta-lock within ${META_WAIT_SEC}s" 1
     meta_held=1
     "$@"
   ) 9>"$META_LOCK"
@@ -251,14 +284,13 @@ read_lockfile() {
 # ── commands ─────────────────────────────────────────────────────────────────
 _cmd_acquire() {
   local path="$1"
-  validate_path "$path"
   ensure_dirs
   local lf="${LOCK_DIR}/$(sha1_of "$path").lock"
   local now
   now=$(now_epoch)
 
   # Try the cheap path first: noclobber-atomic create
-  if (set -o noclobber; printf '%s %s %s\n' "$$" "$now" "$path" > "$lf") 2>/dev/null; then
+  if (set -o noclobber; printf '%s %s %s\n' "$MYPID" "$now" "$path" > "$lf") 2>/dev/null; then
     return 0
   fi
 
@@ -268,7 +300,7 @@ _cmd_acquire() {
   if [ -z "$existing" ]; then
     # Empty/unreadable; treat as stale, clean and retry once
     rm -f "$lf"
-    if (set -o noclobber; printf '%s %s %s\n' "$$" "$now" "$path" > "$lf") 2>/dev/null; then
+    if (set -o noclobber; printf '%s %s %s\n' "$MYPID" "$now" "$path" > "$lf") 2>/dev/null; then
       return 0
     fi
     return 75
@@ -279,7 +311,7 @@ _cmd_acquire() {
   # Numeric sanity (corrupt lockfile → treat as stale)
   case "$eepoch" in
     ''|*[!0-9]*) rm -f "$lf"
-                 (set -o noclobber; printf '%s %s %s\n' "$$" "$now" "$path" > "$lf") 2>/dev/null && return 0
+                 (set -o noclobber; printf '%s %s %s\n' "$MYPID" "$now" "$path" > "$lf") 2>/dev/null && return 0
                  return 75 ;;
   esac
   local age=$((now - eepoch))
@@ -287,7 +319,7 @@ _cmd_acquire() {
   if [ "$age" -gt "$STALE_AFTER_SEC" ]; then
     # Age exceeds threshold → reap and re-acquire (regardless of holder PID)
     rm -f "$lf"
-    if (set -o noclobber; printf '%s %s %s\n' "$$" "$now" "$path" > "$lf") 2>/dev/null; then
+    if (set -o noclobber; printf '%s %s %s\n' "$MYPID" "$now" "$path" > "$lf") 2>/dev/null; then
       return 0
     fi
     return 75
@@ -299,7 +331,6 @@ _cmd_acquire() {
 
 _cmd_release() {
   local path="$1"
-  validate_path "$path"
   ensure_dirs
   local lf="${LOCK_DIR}/$(sha1_of "$path").lock"
   # Unconditional remove: cross-process release is allowed by design
@@ -356,7 +387,6 @@ _cmd_clear_stale() {
 
 _cmd_peek() {
   local path="$1"
-  validate_path "$path"
   ensure_dirs
   local lf="${LOCK_DIR}/$(sha1_of "$path").lock"
   if [ ! -f "$lf" ]; then
@@ -401,11 +431,13 @@ done
 case "$CMD" in
   acquire)
     [ ${#ARGS[@]} -ge 1 ] || die "acquire needs a path"
+    validate_path "${ARGS[0]}"
     with_meta_lock _cmd_acquire "${ARGS[0]}"
     ;;
   release)
     [ ${#ARGS[@]} -ge 1 ] || die "release needs a path"
-    with_meta_lock _cmd_release "${ARGS[0]}"
+    validate_path "${ARGS[0]}"
+    _cmd_release "${ARGS[0]}"  # one rm -f; no meta-lock (see "Portability")
     ;;
   list)
     with_meta_lock _cmd_list
@@ -416,6 +448,7 @@ case "$CMD" in
     ;;
   peek)
     [ ${#ARGS[@]} -ge 1 ] || die "peek needs a path"
+    validate_path "${ARGS[0]}"
     with_meta_lock _cmd_peek "${ARGS[0]}"
     ;;
   *)

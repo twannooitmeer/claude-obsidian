@@ -93,6 +93,12 @@ class WikiLockTestCase(unittest.TestCase):
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, timeout=30)
 
+    def lock_via_bash(self, snippet, *args):
+        env = dict(os.environ, PATH=self.bin, WIKI_LOCK_VAULT=self.vault)
+        return subprocess.run([BASH, "-c", snippet, SCRIPT] + list(args), env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, timeout=30)
+
     def hold_meta_lock(self):
         """Take the meta-lock from this process, as a concurrent command would."""
         meta = os.path.join(self.vault, ".vault-meta")
@@ -219,9 +225,16 @@ class TestCommands(WikiLockTestCase):
     """Validation, admin commands and flags."""
 
     def test_bad_paths_rejected(self):
-        for bad in ("/etc/passwd", "wiki/../../x.md", "", "wiki/a\nb.md", "wiki/a\rb.md"):
+        for bad in ("/etc/passwd", "wiki/../../x.md", ""):
             r = self.lock("acquire", bad)
             self.assertEqual(r.returncode, 4, (bad, r.stderr))
+        # A newline or CR cannot travel in argv from a native Windows process:
+        # Python does not quote it and MSYS splits the argument there. So bash
+        # builds the path itself with printf, on every OS.
+        for fmt in ("wiki/a\\nb.md", "wiki/a\\rb.md"):
+            r = self.lock_via_bash('exec "$BASH" "$0" acquire "$(printf "$1")"', fmt)
+            self.assertEqual(r.returncode, 4, (fmt, r.stderr))
+            self.assertIn("may not contain", r.stderr)
         locks = os.path.join(self.vault, ".vault-meta", "locks")
         self.assertEqual(os.listdir(locks) if os.path.isdir(locks) else [], [])
 
