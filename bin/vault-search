@@ -1,0 +1,1295 @@
+#!/usr/bin/env python3
+"""vault-search: zero-setup ranked search over an Obsidian vault.
+
+Design constraints, in priority order:
+
+  1. DEVICE INDEPENDENT. Python 3.8+ standard library only. No pip install,
+     no numpy, no model, no API key, no network, no MCP server, no Obsidian
+     running, no per-machine setup step. If you can reach the vault's files
+     you can search them. A fresh cloud session works on its first command.
+
+  2. NEVER STALE. The index is built in memory on every invocation. Indexing
+     a vault of about 800 notes (6 MB) takes under a second, which is cheaper
+     than the bug class you get from a persisted index that silently drifts
+     from the notes. There is deliberately nothing to sync and nothing to
+     rebuild.
+
+  3. AGENT-FIRST OUTPUT. Every hit prints `path:line` so the caller can Read
+     exactly the passage that matched instead of loading a 900 KB note.
+
+Ranking is BM25 over heading-level sections, aggregated to notes, boosted by
+title / alias / tag / heading matches and query-term coverage, then expanded
+one hop over the [[wikilink]] graph. That last stage is what finds the notes
+that are about your subject but never spell it the way you asked.
+
+Usage:
+  vault-search "invoice numbering"
+  vault-search "backup restore" --limit 15 --json
+  vault-search --tag domain/infrastructure --type project
+  vault-search links "Some Note Title"
+  vault-search outline "log"
+  vault-search tags
+  vault-search stats
+  vault-search "a question" --local      # skip the remote service
+
+Vault root: --root, else the nearest folder at or above the current one that
+holds `.obsidian/` or `wiki/`, else the current folder.
+
+Scopes (weights): wiki/ is synthesis (1.0); raw/ or .raw/ is source material
+(0.55); a periodic or daily-notes folder (0.70); _templates/ or templates/
+(0.15); anything else 0.80. A vault with other folder names maps them in
+.vault-meta/vault-search.json:
+
+  {"scopes": {"Sources": "raw", "0. Daily": "periodic"},
+   "exclude": ["Private/", "wiki/archive/old-client/"]}
+
+`scopes` maps a top-level folder to one of wiki, raw, periodic, templates or
+other. `exclude` lists path prefixes, relative to the root, left out of the
+index entirely. Both are optional; a missing or unreadable file changes nothing.
+
+Remote service (optional, off unless VAULT_SEARCH_URL is set): a server that
+adds search by meaning on top of this ranking. The client POSTs JSON to
+$VAULT_SEARCH_URL/search with the header X-Search-Token ($VAULT_SEARCH_TOKEN,
+or the contents of the file $VAULT_SEARCH_TOKEN_FILE) and expects
+{"results": [{"path", "line", "heading", "score", ...}], "commit": ...}.
+VAULT_SEARCH_TIMEOUT is the seconds to wait for its answer (default 8),
+VAULT_SEARCH_CONNECT_TIMEOUT the seconds to reach it at all (default 2), and
+VAULT_SEARCH_BASE the git ref the service indexes (default origin/main), so
+notes changed here since that ref are searched locally and listed too.
+Unset, unreachable or slow, it is the local search, unchanged, and the output
+says which one answered (`@` line).
+
+Exit codes: 0 ok (including zero hits), 2 usage error, 3 note not found.
+"""
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+import time
+from collections import defaultdict
+
+VAULT_MARKERS = (".obsidian", "wiki")
+
+
+def find_vault_root(start):
+    """The nearest folder at or above `start` that looks like a vault."""
+    here = os.path.abspath(start)
+    while True:
+        if any(os.path.isdir(os.path.join(here, m)) for m in VAULT_MARKERS):
+            return here
+        parent = os.path.dirname(here)
+        if parent == here:
+            return os.path.abspath(start)
+        here = parent
+
+
+# Directories never worth indexing. _attachments is binaries; .obsidian is
+# plugin state; .trash is what Obsidian deleted.
+SKIP_DIRS = {
+    ".git", ".claude", ".obsidian", ".trash", "node_modules", "_attachments",
+    ".vault-meta", "build", "dist", "obj", ".venv", "__pycache__",
+}
+
+# Relevance weight by scope. Synthesis outranks source material; templates
+# are structure, not knowledge.
+SCOPE_WEIGHTS = {
+    "wiki": 1.00,
+    "raw": 0.55,
+    "periodic": 0.70,
+    "templates": 0.15,
+    "other": 0.80,
+}
+DEFAULT_SCOPE_WEIGHT = SCOPE_WEIGHTS["other"]
+
+# Top-level folder names recognised without configuration. Compared after
+# lowercasing and dropping a leading "0. " style number, so a PARA vault's
+# "0. PeriodicNotes" and a plain "Daily Notes" both land in periodic.
+DEFAULT_SCOPE_FOLDERS = {
+    "wiki": "wiki",
+    "raw": "raw", ".raw": "raw",
+    "_templates": "templates", "templates": "templates",
+    "periodic": "periodic", "periodicnotes": "periodic",
+    "periodic notes": "periodic", "daily": "periodic", "daily notes": "periodic",
+    "dailynotes": "periodic", "journal": "periodic", "journals": "periodic",
+}
+NUMBER_PREFIX_RE = re.compile(r"^\d+\.\s*")
+CONFIG_PATH = os.path.join(".vault-meta", "vault-search.json")
+
+
+def load_config(root):
+    """Read .vault-meta/vault-search.json. Returns (scope map, exclude prefixes)."""
+    scopes = dict(DEFAULT_SCOPE_FOLDERS)
+    exclude = []
+    try:
+        with open(os.path.join(root, CONFIG_PATH), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return scopes, exclude
+    if not isinstance(data, dict):
+        return scopes, exclude
+    for folder, scope in (data.get("scopes") or {}).items():
+        if scope in SCOPE_WEIGHTS:
+            scopes[folder_key(folder)] = scope
+    for prefix in data.get("exclude") or []:
+        prefix = str(prefix).replace("\\", "/").strip()
+        if prefix.startswith("./"):
+            prefix = prefix[2:]
+        if prefix:
+            exclude.append(prefix.lower())
+    return scopes, exclude
+
+
+def folder_key(name):
+    return NUMBER_PREFIX_RE.sub("", name.strip().strip("/")).lower()
+
+
+STOPWORDS = {
+    # English
+    "the", "a", "an", "and", "or", "but", "if", "then", "than", "that", "this",
+    "these", "those", "is", "are", "was", "were", "be", "been", "being", "am",
+    "to", "of", "in", "on", "at", "by", "for", "with", "from", "as", "it",
+    "its", "into", "about", "over", "under", "out", "up", "down", "not", "no",
+    "do", "does", "did", "done", "have", "has", "had", "can", "could", "will",
+    "would", "should", "shall", "may", "might", "must", "i", "you", "he",
+    "she", "they", "we", "me", "my", "our", "your", "their", "there", "here",
+    "what", "which", "who", "whom", "when", "where", "how", "why", "all",
+    "any", "both", "each", "more", "most", "some", "such", "only", "own",
+    "same", "so", "too", "very", "just", "also",
+    # Dutch
+    "de", "het", "een", "en", "van", "is", "op", "te", "dat", "die", "voor",
+    "met", "als", "zijn", "er", "maar", "om", "aan", "uit", "ook", "naar",
+    "wordt", "worden", "bij", "nog", "door", "over", "niet", "geen", "wel",
+    "deze", "dit", "wat", "hoe", "waar", "heeft", "hebben", "kan", "kunnen",
+}
+
+K1 = 1.5
+B = 0.75
+
+# A note linking to more than this many others is a hub (log.md, index.md, the
+# fold pages) rather than a topical neighbour. Expanding from a hub reaches the
+# whole vault and returns noise, so hubs are excluded as expansion seeds and
+# damped as expansion targets. They still rank normally on keyword merit.
+HUB_LINK_THRESHOLD = 40
+
+# Pseudo-relevance feedback. A first pass usually surfaces the vault's own
+# vocabulary for a subject even when the question does not use it, so the
+# strongest sections are mined for terms and the query is re-run with them.
+PRF_SECTIONS = 8          # sections mined for feedback terms
+PRF_TERMS = 12            # feedback terms added to the query
+PRF_WEIGHT = 0.35         # weight of the best feedback term, relative to the query
+PRF_MIN_SCORE = 4.0       # first pass must land this well before expanding
+
+# Weight of a note's identity section (title, aliases, tags, headings) when it
+# is the only thing that matched.
+IDENTITY_WEIGHT = 0.55
+
+TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9'’-]*")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+WIKILINK_RE = re.compile(r"\[\[([^\]|#^]+)")
+CODE_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Tokenization
+# ─────────────────────────────────────────────────────────────────────────────
+
+def normalize(token):
+    """Fold a token to its index form.
+
+    Crude plural folding only: it is applied identically to documents and
+    queries, so an over-eager fold costs recall symmetrically rather than
+    producing false matches. Deliberately not a real stemmer: the vault
+    mixes English and Dutch and a language-specific stemmer would be wrong
+    half the time.
+    """
+    token = token.replace("’", "'").strip("'-")
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+        token = token[:-1]
+    return token
+
+
+def tokenize(text):
+    out = []
+    for raw in TOKEN_RE.findall(text.lower()):
+        if len(raw) < 2 or raw in STOPWORDS:
+            continue
+        norm = normalize(raw)
+        if len(norm) >= 2 and norm not in STOPWORDS:
+            out.append(norm)
+    return out
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Frontmatter: minimal YAML subset, no pyyaml dependency
+# ─────────────────────────────────────────────────────────────────────────────
+
+def parse_frontmatter(lines):
+    """Parse the leading --- block. Returns (dict, index of first body line)."""
+    if not lines or lines[0].strip() != "---":
+        return {}, 0
+    end = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() in ("---", "..."):
+            end = i
+            break
+    if end is None:
+        return {}, 0
+
+    data = {}
+    key = None
+    for line in lines[1:end]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        stripped = line.strip()
+        if stripped.startswith("- ") and key:
+            data.setdefault(key, [])
+            if isinstance(data[key], list):
+                data[key].append(_scalar(stripped[2:]))
+            continue
+        if ":" in line and not line.startswith((" ", "\t")):
+            key, _, value = line.partition(":")
+            key = key.strip()
+            value = value.strip()
+            if value in ("", "|", ">"):
+                data[key] = []
+            elif value.startswith("[") and value.endswith("]"):
+                inner = value[1:-1].strip()
+                data[key] = [_scalar(p) for p in inner.split(",") if p.strip()]
+            else:
+                data[key] = _scalar(value)
+    return data, end + 1
+
+
+def _scalar(value):
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("\"", "'"):
+        value = value[1:-1]
+    return value.strip()
+
+
+def as_list(value):
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return [str(v) for v in value if str(v).strip()]
+    text = str(value).strip()
+    return [text] if text else []
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Vault model
+# ─────────────────────────────────────────────────────────────────────────────
+
+class Section(object):
+    __slots__ = ("note", "heading", "line", "tokens", "length", "text_lower",
+                 "synthetic")
+
+    def __init__(self, note, heading, line, tokens, text_lower):
+        self.note = note
+        self.heading = heading
+        self.line = line
+        self.tokens = tokens
+        self.length = len(tokens)
+        self.text_lower = text_lower
+        # A synthetic section carries retrievable metadata rather than prose. It
+        # scores, but is never shown as the passage that matched.
+        self.synthetic = False
+
+
+class Note(object):
+    __slots__ = ("path", "rel", "title", "aliases", "tags", "meta", "scope",
+                 "weight", "links", "sections", "name_tokens", "tag_tokens",
+                 "heading_tokens")
+
+    def __init__(self, path, rel):
+        self.path = path
+        self.rel = rel
+        self.title = ""
+        self.aliases = []
+        self.tags = []
+        self.meta = {}
+        self.scope = ""
+        self.weight = DEFAULT_SCOPE_WEIGHT
+        self.links = set()
+        self.sections = []
+        self.name_tokens = set()
+        self.tag_tokens = set()
+        self.heading_tokens = set()
+
+
+def discover(root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for fn in filenames:
+            if fn.endswith(".md"):
+                yield os.path.join(dirpath, fn)
+
+
+def scope_of(rel, scopes=None):
+    """(scope name, weight) from the note's top-level folder."""
+    if "/" not in rel:
+        return "other", DEFAULT_SCOPE_WEIGHT
+    top = folder_key(rel.split("/", 1)[0])
+    name = (scopes or DEFAULT_SCOPE_FOLDERS).get(top, "other")
+    return name, SCOPE_WEIGHTS[name]
+
+
+def load_note(path, rel, scopes=None):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+
+    lines = raw.split("\n")
+    meta, body_start = parse_frontmatter(lines)
+
+    note = Note(path, rel)
+    note.meta = meta
+    note.title = str(meta.get("title") or "").strip() or os.path.basename(rel)[:-3]
+    note.aliases = as_list(meta.get("aliases"))
+    note.tags = as_list(meta.get("tags"))
+    note.scope, note.weight = scope_of(rel, scopes)
+
+    note.name_tokens = set(tokenize(note.title))
+    note.name_tokens.update(tokenize(os.path.basename(rel)[:-3]))
+    for alias in note.aliases:
+        note.name_tokens.update(tokenize(alias))
+    for tag in note.tags:
+        note.tag_tokens.update(tokenize(tag.replace("/", " ")))
+
+    for target in WIKILINK_RE.findall(raw):
+        target = target.strip()
+        if target:
+            note.links.add(target.lower())
+
+    # Split the body into heading-level sections. A 900 KB log becomes a few
+    # hundred addressable passages instead of one undifferentiated blob.
+    buf = []
+    heading = ""
+    start_line = body_start + 1
+    in_fence = False
+
+    def flush(end_heading, end_line):
+        if not buf:
+            return
+        chunk = "\n".join(buf)
+        tokens = tokenize(chunk)
+        if not tokens:
+            return
+        head_tokens = tokenize(end_heading) if end_heading else []
+        # Fold the heading into the section's terms: a passage under
+        # "## Numbering" is about numbering even if the word appears once.
+        note.sections.append(
+            Section(note, end_heading, end_line, tokens + head_tokens * 2,
+                    chunk.lower())
+        )
+
+    for offset, line in enumerate(lines[body_start:], start=body_start):
+        if CODE_FENCE_RE.match(line):
+            in_fence = not in_fence
+        m = None if in_fence else HEADING_RE.match(line)
+        if m:
+            flush(heading, start_line)
+            buf = []
+            heading = m.group(2).strip()
+            start_line = offset + 1
+        else:
+            buf.append(line)
+    flush(heading, start_line)
+
+    if not note.sections:
+        note.sections.append(Section(note, "", 1, list(note.name_tokens), ""))
+    for section in note.sections:
+        if section.heading:
+            note.heading_tokens.update(tokenize(section.heading))
+
+    # Identity section: a note must be retrievable by its own title, alias and
+    # tags even when the body never uses those words. Without this, name tokens
+    # only multiply the score of a note that already matched, so an alias could
+    # not rescue a note that never entered the candidate set at all: a search
+    # for a declared alias the body never uses would return nothing. The
+    # vault's hand-written aliases are its synonym table.
+    ident = tokenize(note.title) * 3
+    ident += tokenize(os.path.basename(rel)[:-3]) * 2
+    for alias in note.aliases:
+        ident += tokenize(alias) * 3
+    for tag in note.tags:
+        # Drop the namespace prefix: "client/acme" contributes "acme", not
+        # "client", which half the vault carries and which therefore retrieves
+        # nothing useful while diluting the term's weight everywhere.
+        leaf = tag.split("/", 1)[1] if "/" in tag else tag
+        ident += tokenize(leaf.replace("/", " ")) * 2
+    ident += sorted(note.heading_tokens)
+    if ident:
+        identity = Section(note, "(title, aliases, tags)", 1, ident, "")
+        identity.synthetic = True
+        note.sections.append(identity)
+    return note
+
+
+class Index(object):
+    def __init__(self, root):
+        t0 = time.time()
+        self.root = root
+        self.notes = []
+        self.sections = []
+        self.postings = defaultdict(list)   # term -> [(section_idx, tf), ...]
+        self.df = {}
+        self.by_name = {}                   # lowercase name/alias -> note
+        self.by_rel = {}                    # relative path -> note
+        self.backlinks = defaultdict(set)   # note rel -> set of linking note rels
+
+        self.scopes, self.exclude = load_config(root)
+        self.excluded = 0
+        for path in discover(root):
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            if self.exclude and rel.lower().startswith(tuple(self.exclude)):
+                self.excluded += 1
+                continue
+            note = load_note(path, rel, self.scopes)
+            if note is not None:
+                self.notes.append(note)
+
+        self.by_rel = {n.rel: n for n in self.notes}
+        for note in self.notes:
+            stem = os.path.basename(note.rel)[:-3].lower()
+            self.by_name.setdefault(stem, note)
+            self.by_name.setdefault(note.title.lower(), note)
+            for alias in note.aliases:
+                self.by_name.setdefault(alias.lower(), note)
+
+        for note in self.notes:
+            for target in note.links:
+                dest = self.by_name.get(target)
+                if dest is not None and dest is not note:
+                    self.backlinks[dest.rel].add(note.rel)
+
+        real_df = defaultdict(int)
+        real_lengths = []
+        for note in self.notes:
+            for section in note.sections:
+                idx = len(self.sections)
+                self.sections.append(section)
+                counts = defaultdict(int)
+                for term in section.tokens:
+                    counts[term] += 1
+                for term, tf in counts.items():
+                    self.postings[term].append((idx, tf))
+                    if not section.synthetic:
+                        real_df[term] += 1
+                if not section.synthetic:
+                    real_lengths.append(section.length)
+
+        # Corpus statistics come from prose only. Identity sections are indexed
+        # so a note can be found by its own name, but letting them count toward
+        # N, avgdl and df would silently reweight every ordinary query: hundreds of short
+        # pseudo-documents drag avgdl down and inflate df for every title word.
+        self.n = len(real_lengths) or 1
+        self.avgdl = (sum(real_lengths) / float(self.n)) or 1.0
+        self.df = dict(real_df)
+        self.build_seconds = time.time() - t0
+
+    def idf(self, term):
+        df = self.df.get(term, 0)
+        return math.log(1.0 + (self.n - df + 0.5) / (df + 0.5))
+
+    def expand(self, term):
+        """Map a query term to (index_term, weight) pairs.
+
+        An unknown term is retried as a prefix so "invoic" reaches "invoicing"
+        and "numbering" reaches "numbered". Prefix hits are down-weighted.
+        """
+        if term in self.postings:
+            return [(term, 1.0)]
+        if len(term) < 4:
+            return []
+        hits = [t for t in self.postings if t.startswith(term)]
+        if hits:
+            hits.sort(key=lambda t: self.df.get(t, 0), reverse=True)
+            return [(t, 0.6) for t in hits[:6]]
+        # Reverse direction: the query word is longer than what is indexed.
+        # Only accept it as a suffix variant of a substantial root, otherwise
+        # short roots collide by accident ("quantum" -> "quant").
+        hits = [t for t in self.postings
+                if len(t) >= 6 and term.startswith(t) and len(term) - len(t) <= 3]
+        hits.sort(key=lambda t: self.df.get(t, 0), reverse=True)
+        return [(t, 0.4) for t in hits[:4]]
+
+    def resolve(self, name):
+        key = name.lower().strip()
+        if key.endswith(".md"):
+            key = key[:-3]
+        note = self.by_name.get(key)
+        if note is not None:
+            return note
+        for note in self.notes:
+            if note.rel.lower() == name.lower().strip():
+                return note
+        matches = [n for n in self.notes if key in os.path.basename(n.rel).lower()]
+        if len(matches) == 1:
+            return matches[0]
+        return None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Search
+# ─────────────────────────────────────────────────────────────────────────────
+
+def useful_feedback_term(term, index):
+    """Can this term generalise beyond the section it was mined from?
+
+    A term occurring in one or two sections has maximal IDF and so dominates the
+    feedback weighting, while being able to re-match almost nothing but its own
+    seed: pure self-reinforcement. Commit SHAs and datestamps are the worst
+    offenders and are also worthless as vocabulary, so they go by shape too.
+    """
+    if index.df.get(term, 0) < 3:
+        return False
+    digits = sum(1 for c in term if c.isdigit())
+    return digits * 2 < len(term)
+
+
+def passes_filters(note, args):
+    if args.scope and note.scope != args.scope:
+        return False
+    if args.type and str(note.meta.get("type", "")).lower() != args.type.lower():
+        return False
+    if args.status and str(note.meta.get("status", "")).lower() != args.status.lower():
+        return False
+    if args.path and args.path.lower() not in note.rel.lower():
+        return False
+    for wanted in args.tag or []:
+        if not any(wanted.lower() in t.lower() for t in note.tags):
+            return False
+    if args.since:
+        updated = str(note.meta.get("updated") or note.meta.get("created") or "")
+        if updated[:10] < args.since:
+            return False
+    return True
+
+
+def search(index, query, args, diagnostics=None):
+    if diagnostics is None:
+        diagnostics = {}
+    q_tokens = tokenize(query) if query else []
+    phrase = " ".join(query.lower().split()) if query and len(q_tokens) > 1 else None
+
+    if not q_tokens:
+        # Filter-only mode: no query, just enumerate what matches the filters.
+        notes = [n for n in index.notes if passes_filters(n, args)]
+        notes.sort(key=lambda n: str(n.meta.get("updated", "")), reverse=True)
+        return [{"note": n, "score": 0.0, "section": n.sections[0],
+                 "matched": 0, "via": None} for n in notes[:args.limit]], q_tokens
+
+    # Stage 1: BM25 over sections.
+    section_scores = defaultdict(float)
+    section_terms = defaultdict(set)
+    unknown = []
+    fuzzy = []
+    q_set_raw = set(q_tokens)
+    for token in set(q_tokens):
+        expansions = index.expand(token)
+        if not expansions:
+            unknown.append(token)
+        elif expansions[0][1] < 1.0:
+            fuzzy.append(token)
+        for term, weight in expansions:
+            idf = index.idf(term)
+            for sec_idx, tf in index.postings[term]:
+                dl = index.sections[sec_idx].length or 1
+                denom = tf + K1 * (1.0 - B + B * dl / index.avgdl)
+                section_scores[sec_idx] += weight * idf * (tf * (K1 + 1.0)) / denom
+                section_terms[sec_idx].add(token)
+
+    # Stage 1b: pseudo-relevance feedback. Expansion assumes the first pass was
+    # roughly right; when it was not, it amplifies the error and dresses noise up
+    # as confidence. So it is gated on the query having actually landed: at least
+    # one term matched exactly, and the best section scored like a real hit.
+    exact_terms = q_set_raw - set(unknown) - set(fuzzy)
+    if section_scores and exact_terms and max(section_scores.values()) >= PRF_MIN_SCORE:
+        # Mine feedback from topical sections only. A hub (the log, the index,
+        # a fold) contains the whole vault's vocabulary, so expanding from one
+        # pulls the query toward everything and then ranks the hub itself first.
+        ranked = sorted(section_scores.items(), key=lambda kv: -kv[1])
+        seeds = [(i, sc) for i, sc in ranked
+                 if len(index.sections[i].note.links) <= HUB_LINK_THRESHOLD
+                 ][:PRF_SECTIONS]
+        weights = defaultdict(float)
+        for sec_idx, seed_score in seeds:
+            counts = defaultdict(int)
+            for term in index.sections[sec_idx].tokens:
+                counts[term] += 1
+            for term, tf in counts.items():
+                if term in q_set_raw or not useful_feedback_term(term, index):
+                    continue
+                weights[term] += seed_score * (1.0 + math.log(tf)) * index.idf(term)
+        feedback = sorted(weights.items(), key=lambda kv: -kv[1])[:PRF_TERMS]
+        if feedback:
+            top_weight = feedback[0][1] or 1.0
+            for term, weight in feedback:
+                idf = index.idf(term)
+                scale = PRF_WEIGHT * (weight / top_weight)
+                for sec_idx, tf in index.postings[term]:
+                    dl = index.sections[sec_idx].length or 1
+                    denom = tf + K1 * (1.0 - B + B * dl / index.avgdl)
+                    section_scores[sec_idx] += scale * idf * (tf * (K1 + 1.0)) / denom
+            diagnostics["expanded_with"] = [t for t, _ in feedback]
+
+    # Stage 2: aggregate sections to notes.
+    per_note = {}
+    for sec_idx, score in section_scores.items():
+        section = index.sections[sec_idx]
+        note = section.note
+        if not passes_filters(note, args):
+            continue
+        if phrase and phrase in section.text_lower:
+            score *= 1.6
+        entry = per_note.get(note.rel)
+        if entry is None:
+            entry = {"note": note, "best": 0.0, "rest": 0.0, "identity": 0.0,
+                     "section": None, "terms": set()}
+            per_note[note.rel] = entry
+        entry["terms"] |= section_terms[sec_idx]
+        if section.synthetic:
+            # Scores, but is not prose, so it never becomes the shown passage.
+            entry["identity"] += score
+            continue
+        if score > entry["best"]:
+            entry["rest"] += entry["best"]
+            entry["best"] = score
+            entry["section"] = section
+        else:
+            entry["rest"] += score
+
+    # Stage 3: note-level signals.
+    q_set = set(q_tokens)
+    results = []
+    for entry in per_note.values():
+        note = entry["note"]
+        # A note that keeps returning to the subject beats one that mentions it
+        # once, but a 900 KB log must not win on volume alone, hence the cap.
+        score = entry["best"] + min(entry["rest"] * 0.15, entry["best"] * 0.5)
+        score += entry["identity"] * IDENTITY_WEIGHT
+        score *= note.weight
+
+        boost = 1.0
+        name_hits = q_set & note.name_tokens
+        if name_hits:
+            boost *= 2.2 if len(name_hits) == len(q_set) else 1.45
+        if q_set & note.tag_tokens:
+            boost *= 1.5
+        if q_set & note.heading_tokens:
+            boost *= 1.15
+        score *= min(boost, 3.2)
+
+        # Coverage: matching every term you asked for beats matching one a lot.
+        coverage = len(entry["terms"] | name_hits) / float(len(q_set))
+        score *= (0.35 + 0.65 * coverage) ** 1.5
+
+        # A note matched only through its identity section has no prose passage
+        # to cite, so fall back to its opening section for the jump target.
+        section = entry["section"] or note.sections[0]
+        results.append({"note": note, "score": score, "section": section,
+                        "matched": len(entry["terms"] | name_hits), "via": None})
+
+    results.sort(key=lambda r: r["score"], reverse=True)
+    if results:
+        # Relative floor: a hit two orders of magnitude below the leader is
+        # noise, and printing it as a "match" invites false confidence.
+        floor = results[0]["score"] * 0.02
+        results = [r for r in results if r["score"] >= floor]
+    diagnostics["unknown_terms"] = sorted(unknown)
+    diagnostics["fuzzy_terms"] = sorted(fuzzy)
+
+    # Stage 4: one hop over the wikilink graph. This is the recall stage: it
+    # finds notes that are about the subject but never use your words.
+    if not args.no_links and results:
+        seen = {r["note"].rel for r in results}
+        seeds = [r for r in results
+                 if len(r["note"].links) <= HUB_LINK_THRESHOLD][:5]
+        expansion = {}
+        for seed in seeds:
+            neighbours = set(index.backlinks.get(seed["note"].rel, set()))
+            for target in seed["note"].links:
+                dest = index.by_name.get(target)
+                if dest is not None:
+                    neighbours.add(dest.rel)
+            for rel in neighbours:
+                if rel in seen:
+                    continue
+                note = index.by_rel.get(rel)
+                if note is None or not passes_filters(note, args):
+                    continue
+                if len(index.backlinks.get(rel, ())) > HUB_LINK_THRESHOLD:
+                    continue  # everything links here; it says nothing about topic
+                candidate = seed["score"] * 0.30 * note.weight
+                current = expansion.get(rel)
+                if current is None or candidate > current["score"]:
+                    expansion[rel] = {
+                        "note": note, "score": candidate,
+                        "section": note.sections[0], "matched": 0,
+                        "via": seed["note"].title,
+                    }
+        linked = sorted(expansion.values(), key=lambda r: r["score"], reverse=True)
+        if linked:
+            # Reserve slots for the graph stage. Appending and then truncating
+            # to --limit would silently drop every linked hit whenever the
+            # keyword hits already fill the list, which is exactly the case
+            # where the recall stage is most useful.
+            # Reserve a share of the slots for graph hits, but never at the
+            # expense of the top keyword hits: at --limit 1 a max(1, ...) floor
+            # handed the only slot to a link neighbour and dropped the best
+            # match entirely.
+            reserved = min(len(linked), args.limit // 4)
+            if reserved:
+                head = results[:args.limit - reserved]
+                return head + linked[:reserved], q_tokens
+
+    return results[:args.limit], q_tokens
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Rendering
+# ─────────────────────────────────────────────────────────────────────────────
+
+def snippet(section, q_tokens, width=190):
+    """Return the densest window of the section around the query terms."""
+    text = re.sub(r"\s+", " ", section.text_lower).strip()
+    if not text:
+        return ""
+    best_pos, best_hits = 0, -1
+    for token in q_tokens:
+        pos = text.find(token[:max(4, len(token) - 1)])
+        if pos < 0:
+            continue
+        window = text[max(0, pos - 60):pos + width]
+        hits = sum(1 for t in q_tokens if t[:max(4, len(t) - 1)] in window)
+        if hits > best_hits:
+            best_hits, best_pos = hits, max(0, pos - 60)
+    out = text[best_pos:best_pos + width].strip()
+    prefix = "…" if best_pos > 0 else ""
+    suffix = "…" if best_pos + width < len(text) else ""
+    return prefix + out + suffix
+
+
+def render(results, q_tokens, index, args, query, diagnostics):
+    if args.paths:
+        for r in results:
+            print(r["note"].rel)
+        return
+
+    if args.json:
+        payload = {
+            "query": query,
+            "terms": q_tokens,
+            "notes_indexed": len(index.notes),
+            "sections_indexed": len(index.sections),
+            "build_seconds": round(index.build_seconds, 3),
+            "excluded_by_config": index.excluded,
+            "unknown_terms": diagnostics.get("unknown_terms", []),
+            "fuzzy_terms": diagnostics.get("fuzzy_terms", []),
+            "expanded_with": diagnostics.get("expanded_with", []),
+            "engine": diagnostics.get("engine", "local"),
+            "fallback": diagnostics.get("fallback"),
+            "service_commit": diagnostics.get("service_commit"),
+            "count": len(results),
+            "results": [{
+                "rank": i + 1,
+                "title": r["note"].title,
+                "path": r["note"].rel,
+                "line": r["section"].line,
+                "score": round(r["score"], 2),
+                "type": r["note"].meta.get("type", ""),
+                "status": r["note"].meta.get("status", ""),
+                "tags": r["note"].tags,
+                "updated": r["note"].meta.get("updated", ""),
+                "heading": r["section"].heading,
+                "snippet": snippet(r["section"], q_tokens),
+                "terms_matched": r["matched"],
+                "via_link_from": r["via"],
+                "matched_by": r.get("matched_by") or (["words"] if not r["via"] else []),
+                "worktree_only": bool(r.get("worktree")),
+            } for i, r in enumerate(results)],
+        }
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return
+
+    header = '%d notes matched "%s"' % (len(results), query) if query else \
+             "%d notes matched filters" % len(results)
+    print("%s  (%d notes / %d sections indexed in %.2fs)"
+          % (header, len(index.notes), len(index.sections), index.build_seconds))
+    if index.excluded:
+        print("-   %d notes left out by %s" % (index.excluded, CONFIG_PATH.replace(os.sep, "/")))
+    engine = diagnostics.get("engine")
+    if engine == "service":
+        vector = diagnostics.get("service_vector")
+        print("@   service: words + meaning, vault at %s%s"
+              % (diagnostics.get("service_commit") or "?",
+                 "" if vector == "ok" else " (meaning unavailable, words only)"))
+    elif diagnostics.get("fallback"):
+        print("@   local search: service %s" % diagnostics["fallback"])
+    unknown = diagnostics.get("unknown_terms") or []
+    fuzzy = diagnostics.get("fuzzy_terms") or []
+    if unknown:
+        print("!!  not present anywhere in the vault: %s" % ", ".join(unknown))
+    if fuzzy:
+        print("~   matched only as a word-stem: %s" % ", ".join(fuzzy))
+    expanded = diagnostics.get("expanded_with") or []
+    if expanded and not args.no_snippets:
+        # Say what was added to the query. Expansion that happens invisibly is
+        # indistinguishable from the ranker being mysteriously clever.
+        print("+   also searched the vault's words for this: %s"
+              % ", ".join(expanded[:8]))
+    if unknown and len(unknown) == len(set(q_tokens)):
+        print("\nNo query term appears in the vault. Any hits below are "
+              "wikilink neighbours, not matches.")
+    if not results:
+        print("\nNothing matched. Try fewer or broader terms, or drop filters.")
+        return
+
+    in_links = in_worktree = False
+    for i, r in enumerate(results):
+        if r.get("worktree") and not in_worktree:
+            in_worktree = True
+            print("\n── changed here, not in the service's index yet ──")
+        elif r["via"] and not in_links and not in_worktree:
+            in_links = True
+            print("\n── related via [[wikilinks]] (no keyword match) ──")
+        note = r["note"]
+        print("\n%2d  %s   [%.1f]" % (i + 1, note.title, r["score"]))
+        print("    %s:%d" % (note.rel, r["section"].line))
+        facts = []
+        if note.meta.get("type"):
+            facts.append(str(note.meta["type"]))
+        if note.meta.get("status"):
+            facts.append(str(note.meta["status"]))
+        if note.meta.get("updated"):
+            facts.append("updated " + str(note.meta["updated"])[:10])
+        if note.tags:
+            facts.append(" ".join(note.tags[:4]))
+        if facts:
+            print("    " + " · ".join(facts))
+        if r["via"]:
+            print("    ← linked from: %s" % r["via"])
+        elif r.get("matched_by") == ["meaning"]:
+            print("    ≈ matched by meaning, no shared keyword%s"
+                  % ("; § " + r["section"].heading if r["section"].heading else ""))
+        elif r["section"].heading:
+            print("    § %s" % r["section"].heading)
+        if not args.no_snippets and q_tokens:
+            text = snippet(r["section"], q_tokens)
+            if text:
+                print("    %s" % text)
+    print("")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Service client: words and meaning, from the vault-search service
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# When VAULT_SEARCH_URL is set, a search asks that service first: typically
+# this same ranking fused with an embedding model, so a question can find a
+# note it shares no word with. Without the variable, or when the service does
+# not answer in time, the search is the local one above, exactly as before,
+# and the output says which answered. Nothing here needs a package:
+# http.client and a thread.
+#
+# The service indexes one git ref (VAULT_SEARCH_BASE, default origin/main).
+# Notes this checkout changed or added since are searched locally too, and any
+# that rank are listed in a block of their own, so a note written an hour ago
+# on a branch stays findable.
+
+# Two waits. Reaching the service is quick or it is not there: 2 s, then the
+# local search. Its answer may take a model load after an idle spell, hence
+# the longer second wait. The local index builds meanwhile, so a fast answer
+# costs no extra wait either way.
+SERVICE_CONNECT_TIMEOUT = 2.0
+SERVICE_TIMEOUT = 8.0
+WORKTREE_HITS = 3         # at most this many local-only hits listed
+
+
+def service_config():
+    url = os.environ.get("VAULT_SEARCH_URL", "").strip().rstrip("/")
+    if not url:
+        return None
+    token = os.environ.get("VAULT_SEARCH_TOKEN", "").strip()
+    path = os.environ.get("VAULT_SEARCH_TOKEN_FILE", "").strip()
+    if not token and path:
+        try:
+            with open(os.path.expanduser(path), encoding="utf-8") as fh:
+                token = fh.read().strip()
+        except OSError:
+            token = ""
+    def seconds(name, default):
+        try:
+            return float(os.environ.get(name, default))
+        except ValueError:
+            return default
+
+    return {"url": url, "token": token, "timeout": seconds("VAULT_SEARCH_TIMEOUT", SERVICE_TIMEOUT),
+            "connect_timeout": seconds("VAULT_SEARCH_CONNECT_TIMEOUT", SERVICE_CONNECT_TIMEOUT)}
+
+
+def service_request(config, query, args):
+    """POST /search. Returns (payload, None) or (None, a short reason).
+
+    http.client rather than urllib, for the two timeouts: urllib has one,
+    for the connect and the answer alike."""
+    import http.client
+    import urllib.parse
+
+    body = {"query": query, "limit": args.limit, "tag": args.tag or [],
+            "no_links": bool(args.no_links)}
+    for key in ("scope", "type", "status", "path", "since"):
+        if getattr(args, key, None):
+            body[key] = getattr(args, key)
+    url = urllib.parse.urlsplit(config["url"])
+    conn_cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(url.hostname, url.port,
+                    timeout=config.get("connect_timeout", SERVICE_CONNECT_TIMEOUT))
+    try:
+        conn.connect()
+        conn.sock.settimeout(config["timeout"])
+        conn.request("POST", url.path + "/search", body=json.dumps(body).encode("utf-8"),
+                     headers={"Content-Type": "application/json", "X-Search-Token": config["token"]})
+        resp = conn.getresponse()
+        data = resp.read()
+        if not 200 <= resp.status < 300:
+            return None, "HTTP %d" % resp.status
+        payload = json.loads(data.decode("utf-8"))
+    except OSError as e:  # socket.timeout is an OSError, and only a TimeoutError from 3.10
+        return None, "timeout" if "timed out" in str(e) else "unreachable"
+    except http.client.HTTPException:
+        return None, "unreachable"
+    except ValueError:
+        return None, "bad answer"
+    finally:
+        conn.close()
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        return None, "bad answer"
+    return payload, None
+
+
+def worktree_changes(root):
+    """Notes that differ from the service's ref here: changed, added or untracked.
+
+    None when this is not a git checkout or the ref is unknown, so the caller
+    simply skips the worktree block."""
+    import subprocess
+
+    def git(*argv):
+        proc = subprocess.run(["git"] + list(argv), cwd=root, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=10)
+        if proc.returncode != 0:
+            raise OSError("git %s failed" % argv[0])
+        return proc.stdout.decode("utf-8", "replace").splitlines()
+
+    base = os.environ.get("VAULT_SEARCH_BASE", "").strip() or "origin/main"
+    try:
+        changed = git("diff", "--name-only", "--no-renames", base, "--")
+        changed += git("ls-files", "--others", "--exclude-standard")
+    except (OSError, ValueError):
+        return None
+    return {p for p in changed if p.endswith(".md")}
+
+
+def section_for(note, line, heading):
+    """The local section the service meant: same heading, else nearest line."""
+    prose = [s for s in note.sections if not s.synthetic] or note.sections
+    for s in prose:
+        if s.heading == heading and (s.line == line or heading):
+            return s
+    return min(prose, key=lambda s: abs(s.line - line))
+
+
+def client_search(index, query, args, diagnostics=None, config=None, payload=None,
+                  failure=None, changes=None):
+    """A search through the service, rendered with this worktree's notes.
+
+    Returns (results, q_tokens) like search(). ``diagnostics`` gets
+    ``engine`` ("service" or "local") and, when local, ``fallback`` (why).
+    ``payload``/``failure`` let main() pass an answer it fetched in parallel.
+    """
+    if diagnostics is None:
+        diagnostics = {}
+    config = config or service_config()
+    if config is None or not query:
+        diagnostics["engine"] = "local"
+        return search(index, query, args, diagnostics)
+    if payload is None and failure is None:
+        payload, failure = service_request(config, query, args)
+    if payload is None:
+        diagnostics["engine"] = "local"
+        diagnostics["fallback"] = failure
+        return search(index, query, args, diagnostics)
+
+    diagnostics["engine"] = "service"
+    diagnostics["service_commit"] = str(payload.get("commit", ""))[:12]
+    diagnostics["service_vector"] = payload.get("vector", "")
+    for key in ("unknown_terms", "fuzzy_terms", "expanded_with"):
+        diagnostics[key] = payload.get(key) or []
+    q_tokens = tokenize(query)
+    results = []
+    for row in payload["results"]:
+        note = index.by_rel.get(row.get("path", ""))
+        if note is None:
+            continue  # deleted in this worktree
+        results.append({
+            "note": note, "score": float(row.get("score", 0.0)),
+            "section": section_for(note, int(row.get("line", 1)), row.get("heading", "")),
+            "matched": int(row.get("terms_matched", 0)), "via": row.get("via_link_from"),
+            "matched_by": row.get("matched_by") or [],
+        })
+
+    if changes is None:
+        changes = worktree_changes(index.root)
+    if changes:
+        shown = {r["note"].rel for r in results}
+        local, _ = search(index, query, args, {})
+        extra = [dict(r, worktree=True) for r in local
+                 if r["note"].rel in changes and r["note"].rel not in shown and not r["via"]]
+        results += extra[:WORKTREE_HITS]
+    return results, q_tokens
+
+
+def main_search(args, query):
+    """Service and local index in parallel: the fallback costs no extra wait."""
+    import threading
+
+    config = service_config()
+    answer = {}
+    worker = None
+    if config is not None and query and not args.local:
+        def ask():
+            answer["payload"], answer["failure"] = service_request(config, query, args)
+        worker = threading.Thread(target=ask, daemon=True)
+        worker.start()
+    index = Index(args.root)
+    diagnostics = {}
+    if worker is None:
+        diagnostics["engine"] = "local"
+        if args.local and config is not None:
+            diagnostics["fallback"] = "--local"
+        results, q_tokens = search(index, query, args, diagnostics)
+    else:
+        worker.join(config.get("connect_timeout", SERVICE_CONNECT_TIMEOUT) + config["timeout"] + 0.5)
+        if worker.is_alive():
+            answer = {"payload": None, "failure": "timeout"}
+        results, q_tokens = client_search(index, query, args, diagnostics, config,
+                                          answer.get("payload"), answer.get("failure"))
+    return index, results, q_tokens, diagnostics
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Subcommands
+# ─────────────────────────────────────────────────────────────────────────────
+
+def cmd_links(index, args):
+    note = index.resolve(args.note)
+    if note is None:
+        print("Note not found: %s" % args.note, file=sys.stderr)
+        return 3
+    out = []
+    for target in sorted(note.links):
+        dest = index.by_name.get(target)
+        out.append({"target": target,
+                    "path": dest.rel if dest else None,
+                    "resolved": dest is not None})
+    back = sorted(index.backlinks.get(note.rel, set()))
+    if args.json:
+        print(json.dumps({"note": note.rel, "title": note.title,
+                          "outlinks": out, "backlinks": back},
+                         indent=2, ensure_ascii=False))
+        return 0
+    print("%s\n%s\n" % (note.title, note.rel))
+    print("outlinks (%d):" % len(out))
+    for link in out:
+        print("  %s %s" % ("→" if link["resolved"] else "✗", link["path"] or link["target"]))
+    print("\nbacklinks (%d):" % len(back))
+    for rel in back:
+        print("  ← %s" % rel)
+    return 0
+
+
+def cmd_outline(index, args):
+    note = index.resolve(args.note)
+    if note is None:
+        print("Note not found: %s" % args.note, file=sys.stderr)
+        return 3
+    rows = [{"heading": s.heading, "line": s.line, "tokens": s.length}
+            for s in note.sections if s.heading]
+    if args.json:
+        print(json.dumps({"note": note.rel, "sections": rows},
+                         indent=2, ensure_ascii=False))
+        return 0
+    print("%s\n%s  (%d sections)\n" % (note.title, note.rel, len(rows)))
+    for row in rows:
+        print("  %6d  %-60s  ~%d words" % (row["line"], row["heading"][:60], row["tokens"]))
+    return 0
+
+
+def cmd_tags(index, args):
+    counts = defaultdict(int)
+    for note in index.notes:
+        for tag in note.tags:
+            counts[tag] += 1
+    rows = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    if args.json:
+        print(json.dumps([{"tag": t, "count": c} for t, c in rows],
+                         indent=2, ensure_ascii=False))
+        return 0
+    print("%d distinct tags\n" % len(rows))
+    for tag, count in rows:
+        print("  %4d  %s" % (count, tag))
+    return 0
+
+
+def cmd_stats(index, args):
+    by_scope = defaultdict(int)
+    by_type = defaultdict(int)
+    for note in index.notes:
+        by_scope[note.scope] += 1
+        by_type[str(note.meta.get("type", "(none)"))] += 1
+    payload = {
+        "notes": len(index.notes),
+        "sections": len(index.sections),
+        "vocabulary": len(index.postings),
+        "avg_section_tokens": round(index.avgdl, 1),
+        "build_seconds": round(index.build_seconds, 3),
+        "by_scope": dict(by_scope),
+        "by_type": dict(sorted(by_type.items(), key=lambda kv: -kv[1])),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+    print("notes            %d" % payload["notes"])
+    print("sections         %d" % payload["sections"])
+    print("vocabulary       %d terms" % payload["vocabulary"])
+    print("avg section      %.1f tokens" % payload["avg_section_tokens"])
+    print("index build      %.2fs" % payload["build_seconds"])
+    print("\nby scope:")
+    for scope, count in sorted(by_scope.items(), key=lambda kv: -kv[1]):
+        print("  %-12s %d" % (scope, count))
+    print("\nby type:")
+    for type_name, count in sorted(by_type.items(), key=lambda kv: -kv[1])[:15]:
+        print("  %-22s %d" % (type_name, count))
+    return 0
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+SUBCOMMANDS = {"search", "links", "outline", "tags", "stats"}
+
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="vault-search",
+        description="Zero-setup ranked search over the vault. Stdlib only.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__.split("Usage:")[1] if "Usage:" in __doc__ else None,
+    )
+    p.add_argument("command", nargs="?", default="search",
+                   help="search (default) | links | outline | tags | stats. "
+                        "Anything else is read as the first query word; use an "
+                        "explicit `search` to look for a subcommand's name.")
+    p.add_argument("query", nargs="*", help="query words, or note name for links/outline")
+    p.add_argument("--limit", "-n", type=int, default=12, help="max results (default 12)")
+    p.add_argument("--scope", choices=sorted(SCOPE_WEIGHTS),
+                   help="restrict to one area of the vault")
+    p.add_argument("--tag", action="append", help="require this tag (repeatable, substring)")
+    p.add_argument("--type", help="require this frontmatter type:")
+    p.add_argument("--status", help="require this frontmatter status:")
+    p.add_argument("--path", help="require this substring in the path")
+    p.add_argument("--since", help="only notes updated on/after YYYY-MM-DD")
+    p.add_argument("--no-links", action="store_true",
+                   help="skip wikilink-graph expansion (keyword hits only)")
+    p.add_argument("--no-snippets", action="store_true", help="omit snippet lines")
+    p.add_argument("--paths", action="store_true", help="print bare paths only")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.add_argument("--local", action="store_true",
+                   help="skip the vault-search service even when VAULT_SEARCH_URL is set")
+    p.add_argument("--root", help="vault root (default: the nearest folder at or above "
+                                  "the current one holding .obsidian/ or wiki/)")
+    return p
+
+
+def utf8_stdio():
+    """Make stdout/stderr UTF-8 regardless of the locale.
+
+    The renderer prints arrows, box drawing and section marks. On Windows a
+    piped or Git Bash stdout is cp1252, and print() then dies with
+    UnicodeEncodeError on the first hit. Reconfiguring here means nobody has
+    to remember PYTHONIOENCODING. errors="replace" is belt and braces for a
+    stream that still cannot take a character. reconfigure() arrived in 3.7,
+    hence the guard.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if (stream.encoding or "").lower().replace("-", "") == "utf8":
+                continue
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+def main(argv):
+    utf8_stdio()
+    args = build_parser().parse_args(list(argv))
+    # `command` is only a subcommand if it names one; otherwise it is simply
+    # the first word of the query. Deciding here rather than on raw argv keeps
+    # flags working in any position.
+    if args.command and args.command not in SUBCOMMANDS:
+        args.query = [args.command] + list(args.query)
+        args.command = "search"
+    args.note = " ".join(args.query)
+
+    if args.root is None:
+        args.root = find_vault_root(os.getcwd())
+    if not os.path.isdir(args.root):
+        print("Vault root not found: %s" % args.root, file=sys.stderr)
+        return 2
+
+    query = " ".join(args.query)
+    if args.command == "search" and query:
+        index, results, q_tokens, diagnostics = main_search(args, query)
+        render(results, q_tokens, index, args, query, diagnostics)
+        return 0
+
+    index = Index(args.root)
+
+    if args.command == "links":
+        if not args.note:
+            print("links needs a note name", file=sys.stderr)
+            return 2
+        return cmd_links(index, args)
+    if args.command == "outline":
+        if not args.note:
+            print("outline needs a note name", file=sys.stderr)
+            return 2
+        return cmd_outline(index, args)
+    if args.command == "tags":
+        return cmd_tags(index, args)
+    if args.command == "stats":
+        return cmd_stats(index, args)
+
+    if not query and not (args.tag or args.type or args.status or args.path
+                          or args.since or args.scope):
+        build_parser().print_help()
+        return 2
+    diagnostics = {}
+    results, q_tokens = search(index, query, args, diagnostics)
+    render(results, q_tokens, index, args, query, diagnostics)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except BrokenPipeError:
+        os._exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)
