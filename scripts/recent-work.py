@@ -277,7 +277,7 @@ def account_prs(gh, since):
     output field; a merged request's merge time comes back as closedAt.
     """
     out, seen = [], set()
-    for extra, state in ((["--merged-at", ">=" + since], "merged"), (["--state", "open"], "open")):
+    for extra, state in ((["--merged-at", since[:10] + "..*"], "merged"), (["--state", "open"], "open")):
         raw = run(list(gh) + ["search", "prs", "--author", "@me"] + extra
                   + ["--limit", "60", "--json", "repository,number,title,closedAt,createdAt,url"])
         if raw is None:
@@ -287,6 +287,8 @@ def account_prs(gh, since):
         except ValueError:
             return None
         for pr in rows:
+            if state == "merged" and (pr.get("closedAt") or "") < since[:19]:
+                continue  # the search is by day; keep only what is after the watermark
             repo = pr.get("repository") or {}
             name = repo.get("nameWithOwner") or repo.get("name", "")
             if (name, pr.get("number")) in seen:
