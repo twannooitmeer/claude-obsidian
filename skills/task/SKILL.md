@@ -85,14 +85,32 @@ closed** (fourteen days). Never overwrite a base the person has edited.
 ## The digest
 
 ```bash
-python3 "$DIGEST"                 # Markdown: look at first, looks done, overdue, stale
+python3 "$DIGEST"                 # Markdown: today's list, what looks done, the counts
 python3 "$DIGEST" --json          # the same as JSON
-python3 "$DIGEST" --write         # also writes wiki/meta/Task Digest.md
+python3 "$DIGEST" --write         # print, and write the three files below
+python3 "$DIGEST" run             # write them without printing the digest
+python3 "$DIGEST" run --publish   # ... then commit them and push (a job that owns those files)
+python3 "$DIGEST" --no-github     # skip the pull request lookup
 ```
 
-"Looks done" flags a pending task whose `## Outcome` is already written, or that a log entry
-from after its creation closes in so many words (`Closed: [[Task]]`, `[[Task]] is done`). It
-never closes anything: tell the person, and close it only when they agree. A weekly routine
-for it is in `docs/routines.md`.
+It picks at most five pending tasks for today: overdue or due within three days first, then
+those whose project moved in the log this week, then the rest in turn, so each task comes
+round. It writes `.vault-meta/task-digest.json` (small, for a morning digest to read),
+`.vault-meta/task-digest-history.json` (what was on the list, and when) and
+`wiki/meta/Task Digest.md`.
+
+"Looks done" flags a pending task and never closes it. A flag is strong when a log entry from
+after its creation closes it in so many words (`Closed: [[Task]]`, `[[Task]] is done`), or its
+title is one merge (`Merge PR 42 for ...`) and that pull request is merged; it is a hint when the
+`## Outcome` is written while `status` is still pending, a pull request it names is merged but
+the title has a step after the merge, or a pull request it links closed since the task was last
+updated. A strong flag keeps the task off today's list. Tell the person, and close it only when
+they agree.
+
+Pull requests are read with `gh api graphql` (the command is configurable), one request for all
+of them; without `gh` or a login the digest says so and goes on. A task names a repository as a
+URL or `owner/repo#5`; a bare `repo#5` needs `owner` in `.vault-meta/task-digest.config.json`,
+which also holds the thresholds, the time zone, the note's intro text and the publish branch (all
+optional; the list is in the script's `--help`). A routine for it is in `docs/routines.md`.
 
 Tests: `tests/test_task_digest.py`.

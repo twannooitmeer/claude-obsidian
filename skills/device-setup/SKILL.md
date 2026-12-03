@@ -20,6 +20,7 @@ scaffold or `bin/new-vault.*`.
 | Add this hostname to `.vault-meta/file-roots.json` and set its folders (`docs/file-roots.md`) | Write a git identity, a token or an SSH key |
 | Put the hostname on a device profile when asked (`docs/device-profiles.md`) | Download or install an Obsidian plugin or theme |
 | Report remotes (credentials masked), missing plugins, roots whose folder is missing | Copy a secret or an API key between devices |
+| Restore a tracked Obsidian profile (appearance, plugin lists, snippets) into `.obsidian/`, backing up what it overwrites | Touch a plugin's own data file, or any key or token |
 | Print what is left to do | Commit anything |
 
 ## Workflow
@@ -53,11 +54,43 @@ python3 scripts/device-setup.py register --label "Work laptop" \
 python3 scripts/device-setup.py register --label "Work laptop" --profile work
 ```
 
+The same ledger can be filled one root at a time, for a device that is already registered:
+
+```bash
+python3 scripts/device-setup.py status                     # per root: registered, folder exists
+python3 scripts/device-setup.py register-machine --label "Work laptop"
+python3 scripts/device-setup.py register --root client-files --path "C:/Users/you/CloudDrive/Client Files"
+```
+
 Not every root applies to every machine: skip one the user does not use here. This changes
 `.vault-meta/file-roots.json` (and `device-profiles.json` with `--profile`). Say so and offer to
 commit it; do not commit silently.
 
-### 3. What stays manual
+### 3. Restore the tracked Obsidian profile (when the vault has one)
+
+Obsidian's own config (`.obsidian/`) usually stays out of git, so a vault can carry a hand-picked,
+secret-free copy in `.vault-meta/obsidian-profile/`: top-level `*.json` files (appearance, core and
+community plugin lists) and `snippets/*.css`. After Obsidian has opened the folder once (so
+`.obsidian/` exists):
+
+```bash
+python3 scripts/device-setup.py restore-profile --dry-run   # what it would write
+python3 scripts/device-setup.py restore-profile             # write it, backing up what it replaces
+```
+
+It copies config only. The plugins and the theme still have to be installed from inside Obsidian,
+and a plugin whose data file holds a key (a local API plugin, a sync plugin) needs a fresh key on
+this device; this tool never reads or copies one. Without a profile folder the command stops with
+exit 2 and the other steps carry on.
+
+`python3 scripts/device-setup.py wizard` (or `bin/setup-device.sh --check`, `--no-profile`) runs
+the roots, the profile, `scripts/detect-transport.sh` and a closing checklist as one interactive
+walk, asking before each write and skipping each step whose input is not in the vault. It is for a
+person at a terminal; when you drive the setup in chat, use the subcommands above. A vault tunes
+the text it prints, and which profile files it restores, in `.vault-meta/device-setup.json`
+(`scripts/device-setup.py --help` lists the keys).
+
+### 4. What stays manual
 
 - **Obsidian**: install it, then Open folder as vault. "Create new vault" nests a vault inside the
   folder. If the report lists community plugins that are not installed, the user installs them from
@@ -69,7 +102,7 @@ commit it; do not commit silently.
 - **Secrets**: API keys and tokens are per device; generate a fresh one, never copy it from another
   machine.
 
-### 4. Check again, then log
+### 5. Check again, then log
 
 Run the report once more; "nothing to do on this device" means done. If the device was really
 onboarded (not just checked), add an entry at the top of `wiki/log.md` with the device label and

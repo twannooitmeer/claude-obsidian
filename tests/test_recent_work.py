@@ -20,6 +20,16 @@ SCRIPT = os.path.join(REPO, "scripts", "recent-work.py")
 
 FAKE_GH = '''import json, sys
 args = sys.argv[1:]
+if args[:2] == ["search", "prs"]:
+    if "--state" in args:
+        print(json.dumps([{"repository": {"nameWithOwner": "you/elsewhere"}, "number": 21,
+                           "title": "Proposal: new crane", "createdAt": "2025-10-01T10:00:00Z",
+                           "closedAt": None, "url": "https://example.com/pr/21"}]))
+    else:
+        print(json.dumps([{"repository": {"nameWithOwner": "you/harbour-app"}, "number": 7,
+                           "title": "Fix the winch", "createdAt": "2026-01-04T10:00:00Z",
+                           "closedAt": "2026-01-06T10:00:00Z", "url": "https://example.com/pr/7"}]))
+    sys.exit(0)
 if "FAIL" in args or args[:2] != ["pr", "list"]:
     sys.exit(1)
 state = args[args.index("--state") + 1]
@@ -86,7 +96,7 @@ class Base(unittest.TestCase):
     def fake_gh(self):
         """A `gh` on PATH that answers from FAKE_GH. Returns an env for the script."""
         bindir = os.path.join(self.tmp, "bin")
-        os.makedirs(bindir)
+        os.makedirs(bindir, exist_ok=True)
         fake = os.path.join(bindir, "fake_gh.py")
         with open(fake, "w") as fh:
             fh.write(FAKE_GH)
@@ -154,8 +164,17 @@ class TestCommits(Base):
         self.assertIn("fix dock gate", out)
         self.assertIn("wiki/projects/Harbour App.md", out)
 
-    def test_a_missing_config_is_exit_2(self):
+    def test_a_missing_config_discovers_and_says_what_to_create(self):
         os.remove(os.path.join(self.vault, ".vault-meta", "work-repos.json"))
+        r = self.run_cli("--since", "2026-01-01", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rep = json.loads(r.stdout)
+        self.assertEqual(rep["repos"], [])
+        self.assertTrue(any("work-repos.json" in w for w in rep["warnings"]))
+
+    def test_a_config_that_is_not_json_is_exit_2(self):
+        with open(os.path.join(self.vault, ".vault-meta", "work-repos.json"), "w") as fh:
+            fh.write("{nope")
         self.assertEqual(self.run_cli("--since", "2026-01-01").returncode, 2)
 
     def test_a_bad_since_is_exit_2(self):
@@ -219,6 +238,167 @@ class TestPullRequests(Base):
         self.config({"repos": [{"name": "broken", "path": self.app, "github": "you/broken"}]})
         rep = self.report("--since", "2026-01-01", env=self.fake_gh())
         self.assertTrue(any("gh could not list" in w for w in rep["warnings"]))
+
+
+@unittest.skipUnless(shutil.which("git"), "git not installed")
+class TestDiscovery(Base):
+    """No repo list: repositories are found under the dev root of the file-roots ledger."""
+
+    def setUp(self):
+        super().setUp()
+        self.dev = os.path.join(self.tmp, "dev")
+        os.makedirs(self.dev)
+        shutil.move(self.app, os.path.join(self.dev, "harbour-app"))
+        self.nested = os.path.join(self.dev, "group", "dock-tools")
+        os.makedirs(self.nested)
+        git(self.nested, "init", "-q")
+        commit(self.nested, "x.txt", "nested repo change", "2026-01-08T10:00:00+00:00")
+        skipped = os.path.join(self.dev, "node_modules", "dep")
+        os.makedirs(skipped)
+        git(skipped, "init", "-q")
+        commit(skipped, "y.txt", "vendored change", "2026-01-08T10:00:00+00:00")
+        self.ledger({"test-box": os.path.join(self.dev)})
+        self.config({})
+        self.env = dict(os.environ, VAULT_DEVICE_NAME="test-box")
+
+    def ledger(self, paths, machines=("test-box",), root="dev-repos"):
+        with open(os.path.join(self.vault, ".vault-meta", "file-roots.json"), "w") as fh:
+            json.dump({"machines": {m: "T" for m in machines},
+                       "roots": {root: {"paths": paths}}}, fh)
+
+    def names(self, rep):
+        return sorted(r["name"] for r in rep["repos"])
+
+    def test_finds_repos_nested_ones_included_and_skips_dependency_folders(self):
+        rep = self.report("--since", "2026-01-01", "--no-gh", env=self.env)
+        self.assertEqual(self.names(rep), ["dock-tools", "harbour-app"])
+        self.assertEqual(rep["warnings"], [])
+
+    def test_a_linked_worktree_is_the_same_repository(self):
+        main = os.path.join(self.dev, "harbour-app")
+        git(main, "worktree", "add", "-q", os.path.join(self.dev, "harbour-wt"), "-b", "wt")
+        rep = self.report("--since", "2026-01-01", "--no-gh", env=self.env)
+        self.assertEqual(self.names(rep), ["dock-tools", "harbour-app"])
+
+    def test_the_vault_itself_is_left_out(self):
+        git(self.vault, "init", "-q")
+        commit(self.vault, "n.md", "note", "2026-01-08T10:00:00+00:00")
+        self.ledger({"test-box": self.tmp})
+        rep = self.report("--since", "2026-01-01", "--no-gh", env=self.env)
+        self.assertNotIn("vault", self.names(rep))
+
+    def test_max_depth_and_skip_dirs_are_config(self):
+        self.config({"max_depth": 2})
+        rep = self.report("--since", "2026-01-01", "--no-gh", env=self.env)
+        self.assertEqual(self.names(rep), ["harbour-app"])
+        self.config({"skip_dirs": []})
+        self.assertIn("dep", self.names(self.report("--since", "2026-01-01", "--no-gh", env=self.env)))
+
+    def test_the_root_name_is_config(self):
+        self.ledger({"test-box": self.dev}, root="code")
+        self.assertEqual(self.report("--since", "2026-01-01", "--no-gh", env=self.env)["repos"], [])
+        self.config({"dev_root": "code"})
+        self.assertEqual(len(self.report("--since", "2026-01-01", "--no-gh", env=self.env)["repos"]), 2)
+
+    def test_a_registered_device_without_a_path_does_not_use_the_default(self):
+        self.ledger({"default": self.dev}, machines=("test-box",))
+        rep = self.report("--since", "2026-01-01", "--no-gh", env=self.env)
+        self.assertEqual(rep["repos"], [])
+        self.assertTrue(any("does not resolve" in w for w in rep["warnings"]))
+
+    def test_an_unregistered_device_may_use_the_default(self):
+        self.ledger({"default": self.dev}, machines=())
+        rep = self.report("--since", "2026-01-01", "--no-gh", env=self.env)
+        self.assertEqual(len(rep["repos"]), 2)
+
+    def test_a_listed_repo_is_not_found_twice(self):
+        self.config({"discover": True, "repos": [{"name": "harbour-app",
+                                                  "path": os.path.join(self.dev, "harbour-app")}]})
+        rep = self.report("--since", "2026-01-01", "--no-gh", env=self.env)
+        self.assertEqual(self.names(rep), ["dock-tools", "harbour-app"])
+
+    def test_discover_false_with_no_list_scans_nothing(self):
+        self.config({"discover": False})
+        self.assertEqual(self.report("--since", "2026-01-01", "--no-gh", env=self.env)["repos"], [])
+
+    def test_merge_commits_only_when_asked(self):
+        app = os.path.join(self.dev, "harbour-app")
+        git(app, "checkout", "-q", "-b", "feat")
+        commit(app, "f.txt", "feature work", "2026-01-09T10:00:00+00:00")
+        git(app, "checkout", "-q", "-")
+        git(app, "merge", "-q", "--no-ff", "feat", "-m", "merge feat", GIT_AUTHOR_DATE="2026-01-10T10:00:00+00:00",
+            GIT_COMMITTER_DATE="2026-01-10T10:00:00+00:00")
+        subjects = lambda: [c["subject"] for r in self.report("--since", "2026-01-09", "--no-gh",
+                                                              env=self.env)["repos"]
+                            for c in r["commits"] if r["name"] == "harbour-app"]
+        self.assertNotIn("merge feat", subjects())
+        self.config({"include_merges": True})
+        self.assertIn("merge feat", subjects())
+
+    def test_log_and_index_count_only_when_notes_exclude_is_empty(self):
+        rep = self.report("--since", "2026-01-01", "--no-gh", env=self.env)
+        self.assertNotIn("wiki/log.md", [n for r in rep["repos"] for n in r["project_notes"]])
+        self.config({"notes_exclude": []})
+        rep = self.report("--since", "2026-01-01", "--no-gh", env=self.env)
+        self.assertIn("wiki/log.md", [n for r in rep["repos"] if r["name"] == "harbour-app"
+                                      for n in r["project_notes"]])
+
+
+@unittest.skipUnless(shutil.which("git"), "git not installed")
+class TestAccountPrs(Base):
+    def env(self):
+        return self.fake_gh()
+
+    def test_discovery_lists_the_account_s_merged_and_open_pull_requests(self):
+        self.config({"discover": True, "dev_root": "none"})
+        rep = self.report("--since", "2026-01-01", env=self.env())
+        self.assertEqual([(p["repo"], p["number"], p["state"]) for p in rep["prs"]],
+                         [("you/harbour-app", 7, "merged"), ("you/elsewhere", 21, "open")])
+        self.assertEqual(rep["prs"][0]["merged"], "2026-01-06")
+        self.assertEqual(rep["prs"][1]["created"], "2025-10-01")
+
+    def test_a_listed_repo_set_does_not_search_the_account_unless_asked(self):
+        self.assertEqual(self.report("--since", "2026-01-01", env=self.env())["prs"], [])
+        self.config({"repos": [{"name": "harbour-app", "path": self.app}], "account_prs": True})
+        self.assertEqual(len(self.report("--since", "2026-01-01", env=self.env())["prs"]), 2)
+
+    def test_account_prs_without_gh_warn(self):
+        self.config({"discover": True, "dev_root": "none", "gh_command": ["no-such-gh-command"]})
+        rep = self.report("--since", "2026-01-01", env=self.env())
+        self.assertEqual(rep["prs"], [])
+        self.assertTrue(any("gh is not installed" in w for w in rep["warnings"]))
+
+    def test_gh_command_is_config(self):
+        self.fake_gh()
+        fake = os.path.join(self.tmp, "bin", "fake_gh.py")
+        self.config({"repos": [{"name": "r", "github": "you/r"}],
+                     "gh_command": [sys.executable, fake]})
+        rep = self.report("--since", "2026-01-01")  # gh is not on PATH here: only the config finds it
+        self.assertEqual(len(rep["repos"][0]["pull_requests"]), 3)
+
+    def test_text_output_lists_account_prs(self):
+        self.config({"discover": True, "dev_root": "none"})
+        out = self.run_cli("--since", "2026-01-01", env=self.env()).stdout
+        self.assertIn("pull requests you authored", out)
+        self.assertIn("you/elsewhere#21 Proposal: new crane [OPEN since 2025-10-01]", out)
+
+
+class TestOutputAndRoot(Base):
+    def test_config_output_json_is_what_a_bare_call_prints_and_text_overrides(self):
+        self.config({"repos": [{"name": "harbour-app", "path": self.app}], "output": "json"})
+        self.assertEqual(json.loads(self.run_cli("--since", "2026-01-01").stdout)["since"][:10], "2026-01-01")
+        self.assertIn("since 2026-01-01", self.run_cli("--since", "2026-01-01", "--text").stdout)
+
+    def test_a_vendored_script_finds_its_own_vault_from_anywhere(self):
+        os.makedirs(os.path.join(self.vault, "scripts"))
+        for name in ("recent-work.py", "file-roots.py"):
+            shutil.copy(os.path.join(REPO, "scripts", name), os.path.join(self.vault, "scripts", name))
+        self.config({"repos": [{"name": "harbour-app", "path": self.app}], "output": "json"})
+        r = subprocess.run([sys.executable, os.path.join(self.vault, "scripts", "recent-work.py"),
+                            "--since", "2026-01-01"], cwd=self.tmp, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(json.loads(r.stdout)["repos"][0]["commits"]), 2)
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")

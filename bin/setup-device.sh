@@ -5,6 +5,14 @@
 #   bin/setup-device.sh                       # read-only report for the vault in this folder
 #   bin/setup-device.sh --root /path/to/vault
 #   bin/setup-device.sh register --label "Work laptop" --path client-files="C:/Users/you/CloudDrive/Client Files"
+#   bin/setup-device.sh --check               # the interactive walk's first step only (file roots)
+#   bin/setup-device.sh --no-profile          # the interactive walk without the Obsidian profile
+#   bin/setup-device.sh wizard                # the interactive walk: roots, profile, transport, checklist
+#   bin/setup-device.sh restore-profile       # copy .vault-meta/obsidian-profile into .obsidian/
+#
+# A bare call is the read-only report, or the interactive walk when .vault-meta/device-setup.json
+# says "default_command": "wizard". Every step of the walk is skipped when its input is not in
+# the vault. Subcommands and config: scripts/device-setup.py --help.
 #
 # It adds no git remote, installs no Obsidian plugin and copies no secret. See
 # skills/device-setup/SKILL.md. For a NEW vault use bin/new-vault.* instead.

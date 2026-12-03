@@ -7,6 +7,10 @@
   to run this script. It adds no git remote, installs no Obsidian plugin and copies no secret.
   For a NEW vault use bin/new-vault.ps1 instead.
 
+  The same subcommands as setup-device.sh: check, status, register, register-machine,
+  restore-profile and wizard (see scripts\device-setup.py --help). A bare call is the read-only
+  report, or the interactive walk when .vault-meta/device-setup.json says "default_command": "wizard".
+
 .EXAMPLE
   .\bin\setup-device.ps1
   .\bin\setup-device.ps1 --root C:\Users\you\Vault
