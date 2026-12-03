@@ -1,22 +1,42 @@
 ---
 name: wiki-fold
-description: "Rollup of wiki log entries into meta-pages. Reads the last 2^k entries from wiki/log.md, writes a structurally-idempotent fold page to wiki/folds/ that links back to children. Extractive summarization (no invention). Dry-run by default, stdout-only; commit mode writes and accepts that the PostToolUse hook auto-commits. Triggers on: fold the log, run a fold, run wiki-fold, log rollup, roll up log entries."
+description: "Rollup of wiki log entries into meta-pages. Folds the 2^k oldest unfolded entries of wiki/log.md into a structurally-idempotent fold page in wiki/folds/ that links back to its children. Extractive summarization (no invention). Prefers scripts/wiki-fold.py, which can run unattended on a schedule; the manual procedure is dry-run by default. Works with and without git. Triggers on: fold the log, run a fold, run wiki-fold, log rollup, roll up log entries, fold backlog."
 ---
 
 # wiki-fold: Extractive Log Rollup
 
-Implements a bounded subset of Mechanism 1 from [[DragonScale Memory]]: flat fold over raw `wiki/log.md` entries. Fold-of-folds (hierarchical level-stacking) is **out of scope for this skill**; see "Scope boundary" below.
+A flat fold over raw `wiki/log.md` entries: the 2^k oldest entries that no fold page claims yet become one page in `wiki/folds/`. Fold-of-folds (hierarchical level-stacking) is **out of scope**; see "Scope boundary" below.
 
 A fold is **additive**: child log entries and their referenced pages are never modified, moved, or deleted. A fold is **extractive**: every outcome and theme in the output must be traceable to a specific child log entry. No invented facts, no synthesis beyond what the child entries support.
+
+---
+
+## The scripted path (preferred)
+
+`scripts/wiki-fold.py` (in this plugin; Python 3.8+, standard library only) does every step that has one right answer: which entries are unfolded, the batch, the fold id, the frontmatter, the table, the Child Pages list, the index line and the log entry. A model writes only the prose (summaries, outcomes, themes, contradictions), and the script refuses an answer whose numbers or wiki links do not occur in the entries it cites. Run it from the vault root, or pass `--root`:
+
+```bash
+FOLD="${CLAUDE_PLUGIN_ROOT}/scripts/wiki-fold.py"    # or scripts/wiki-fold.py in a vault that vendors it
+python3 "$FOLD" status                          # backlog, next batch
+python3 "$FOLD" run --max-folds 1               # asks `claude -p` for the prose
+python3 "$FOLD" prompt --out DIR -n 3           # or: write the prompts, answer them
+python3 "$FOLD" check DIR/<fold id>.json        #     in this session, check each,
+python3 "$FOLD" run --answers DIR --model "<who wrote them>"   # then fold
+```
+
+- **Without git**, `run` writes the fold page, the index line and the log entry in place. That is the whole job.
+- **In a git vault**, `run --publish` commits the folds on a new branch `fold/<date>-<sha>`, pushes it and opens a pull request (needs a clean checkout, an `origin` remote and the `gh` CLI). It never merges unless `--merge` is passed.
+- **On a schedule**: see `docs/scheduled-fold.md` in this plugin.
+
+Inside a session the "prompt, answer, check, run --answers" route needs no separate model login: you write the answers. Use the manual procedure below only for a partial batch, a hand-picked range, or a fold the script refuses.
 
 ---
 
 ## Scope boundary (explicit)
 
 This skill does **not** implement:
-- Fold-of-folds / hierarchical level stacking (DragonScale spec calls for it; deferred to a future skill).
-- Automatic triggering (folds are always human-invoked in Phase 1).
-- Semantic-tiling dedup (Mechanism 3; separate skill).
+- Fold-of-folds / hierarchical level stacking (deferred to a future skill).
+- Semantic-tiling dedup (optional, in `extras/dragonscale/`).
 
 It **does** implement:
 - Flat fold over raw log.md entries at a chosen batch exponent `k`.
@@ -32,9 +52,9 @@ When referring to level in frontmatter, use `batch_exponent: k` (not `level: k`)
 | Mode | Writes? | Invocation |
 |---|---|---|
 | **dry-run (default)** | **No Write tool calls.** Emit fold content via Bash `cat`/`heredoc` to stdout only. | `fold the log, dry-run k=3` |
-| **commit** | Uses Write/Edit tools. Each Write fires the repo PostToolUse hook which auto-commits wiki changes. Accept this. Compose full content first, then sequence writes. | `fold the log, commit k=3` (only after a clean dry-run) |
+| **commit** | Uses Write/Edit tools. Compose full content first, then sequence writes. | `fold the log, commit k=3` (only after a clean dry-run) |
 
-**Why stdout-only in dry-run**: the repo's `hooks/hooks.json` PostToolUse hook fires on any `Write|Edit` and runs `git add wiki/ .raw/`. Writing to `/tmp` does not stage /tmp, but it still triggers the hook, which will commit *any pending wiki changes* under a generic message. Dry-run must leave zero residue. Bash stdout does not fire the hook.
+**Why stdout-only in dry-run**: a dry run must leave zero residue. In a vault that opted in to auto-commit (`.vault-meta/auto-commit.enabled`), the PostToolUse hook fires on any `Write|Edit` and stages pending wiki changes; Bash stdout does not fire it.
 
 ---
 
@@ -44,11 +64,11 @@ The fold-page write in commit mode MUST be preceded by `wiki-lock acquire`:
 
 ```bash
 FOLD_PATH="wiki/folds/${FOLD_ID}.md"
-bash scripts/wiki-lock.sh acquire "$FOLD_PATH" || {
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/wiki-lock.sh" acquire "$FOLD_PATH" || {
   echo "FAIL: another writer holds $FOLD_PATH; aborting fold."; exit 75
 }
-# … write the fold via Write/Edit (which fires the PostToolUse hook) …
-bash scripts/wiki-lock.sh release "$FOLD_PATH"
+# ... write the fold via Write/Edit ...
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/wiki-lock.sh" release "$FOLD_PATH"
 ```
 
 Fold pages are deterministically named (`fold-k{K}-from-{DATE}-to-{DATE}-n{COUNT}.md`), so two parallel folds with the same parameters target the same path. Without the lock, they could overwrite each other's outputs. The duplicate-detection check inside this skill (already documented below) handles the "fold already exists" case at the SKILL level; the lock handles the in-flight-write race at the OS level.
@@ -90,11 +110,13 @@ If fewer than `2^k` log entries exist, report the shortfall and stop. Do not sil
 
 ### 1. Parse log entries
 
+`wiki/log.md` is newest first, so the oldest entries are at the bottom. Skip `fold |` entries, and skip every entry already listed in some fold page's `children:` (match on date and title). Take the 2^k oldest that remain:
+
 ```
-grep -n "^## \[" wiki/log.md | head -{2^k}
+grep -n "^## \[" wiki/log.md | grep -v "\] fold |" | tail -{2^k}
 ```
 
-Record for each entry: line number, date, operation, title, and the following bullet lines until the next `## [` or end-of-section.
+`python3 scripts/wiki-fold.py status` prints the same list with the folded entries already removed. Record for each entry: line number, date, operation, title, and the following bullet lines until the next `## [` or end-of-section.
 
 ### 2. Extract child page identifiers
 
@@ -108,12 +130,12 @@ Build a structured children list:
 children:
   - date: "2026-04-23"
     op: "save"
-    title: "DragonScale Memory v0.2 — post-adversarial-review"
-    page: "[[DragonScale Memory]]"
+    title: "Memory design v0.2, after review"
+    page: "[[Memory Design]]"
   - ...
 ```
 
-One record per log entry. Do not dedupe by page: if two entries both point to `[[DragonScale Memory]]`, both records appear, distinguishable by date and title.
+One record per log entry. Do not dedupe by page: if two entries both point to `[[Memory Design]]`, both records appear, distinguishable by date and title.
 
 ### 3. Read referenced pages (bounded)
 
@@ -144,18 +166,17 @@ If any check fails, abort and report the specific failure.
 **Dry-run**: use Bash `cat <<'EOF' ... EOF` to stdout. Do not use Write. Print the fold ID and a one-line summary of what the commit step would do.
 
 **Commit** (only after user says "commit the fold"):
-1. `Write` the fold page to `wiki/folds/{FOLD-ID}.md`. (PostToolUse hook will auto-commit this.)
-2. `Edit` `wiki/index.md` to add the fold link under a `## Folds` section (create section if missing). (Hook auto-commits.)
-3. `Edit` `wiki/log.md` to prepend one entry:
+1. `Write` the fold page to `wiki/folds/{FOLD-ID}.md`.
+2. `Edit` `wiki/index.md` to add the fold link under a `## Folds` section (create section if missing).
+3. `Edit` `wiki/log.md` to prepend one entry above the newest one (never edit an old entry):
    ```
    ## [YYYY-MM-DD] fold | batch-exponent-k{K} rollup of N entries
    - Location: wiki/folds/{FOLD-ID}.md
    - Range: {EARLIEST-DATE} to {LATEST-DATE}
    - Children: N log entries
    ```
-   (Hook auto-commits.)
 
-Three auto-commits result. The user sees three separate `wiki: auto-commit` entries in git log. This is expected; do not attempt to suppress the hook.
+Without git, that is the end. In a git vault, commit the three files together on a branch and open a pull request, as the rest of the session's work does; merge the base branch into it before the pull request merges (`wiki/log.md` is `merge=union`, which GitHub's merge button ignores). If the vault opted in to auto-commit, the hook commits each write instead; do not try to suppress it.
 
 ---
 
@@ -182,7 +203,7 @@ See `references/fold-template.md` for the canonical frontmatter and body layout.
 - Do not silently dedupe children by page title. One record per log entry.
 - Do not write "emergent themes" that span entries without naming which entries contribute.
 - Do not claim byte-identical idempotency. Structural idempotency is the actual guarantee.
-- Do not suppress or bypass the PostToolUse auto-commit hook.
+- Do not suppress or bypass the PostToolUse auto-commit hook where a vault has opted in to it.
 - Do not update `wiki/hot.md`. Ownership stays with save/ingest skills.
 
 ---
@@ -194,7 +215,7 @@ Committed fold reversal (three commits, land in this order):
 2. Remove the index.md entry.
 3. Delete the fold page file.
 
-Or: `git revert` the three auto-commits. Child pages are untouched in either path.
+Or, in a git vault: `git revert` the fold commit (or the three auto-commits). Child pages are untouched in either path.
 
 ---
 
@@ -202,7 +223,7 @@ Or: `git revert` the three auto-commits. Child pages are untouched in either pat
 
 User: "fold the log, dry-run k=3"
 
-1. Parse `wiki/log.md` top 8 entries.
+1. Parse the 8 oldest unfolded entries of `wiki/log.md`.
 2. Build structured children list (8 records).
 3. Read 0-10 referenced pages as needed.
 4. Produce fold ID: `fold-k3-from-2026-04-10-to-2026-04-23-n8`.
@@ -220,13 +241,13 @@ When working on this skill, apply the 10-principle loop. See [`skills/think/SKIL
 
 | # | Principle | Application here |
 |---|-----------|-------------------|
-| 1 | OBSERVE (ext) | Read the last 2^k log entries FULLY. Skimming defeats extractive summarization. |
+| 1 | OBSERVE (ext) | Read the 2^k oldest unfolded log entries FULLY. Skimming defeats extractive summarization. |
 | 2 | OBSERVE (int) | Am I tempted to synthesize beyond what the child entries support? Extractive-only is the binding rule. |
 | 3 | LISTEN | Which themes emerge naturally from the child entries? Don't impose themes from outside the children. |
 | 4 | THINK | Extractive only. Every outcome must be traceable to a specific child entry. Count check at the end. |
 | 5 | CONNECT (lat) | Cross-entry patterns ARE the value-add. The single-entry view misses these. |
-| 6 | CONNECT (sys) | DragonScale Mechanism 1 + wiki-lock + address allocator. Folds are part of the memory architecture. |
+| 6 | CONNECT (sys) | `wiki-fold.py` + wiki-lock + the log's union merge. Folds are how a long log stays readable. |
 | 7 | FEEL | A good fold lets future-me skim a year of work in 5 minutes. Aim for that compression. |
 | 8 | ACCEPT | Dry-run first. Commit only when the self-check passes. Honor the bounded-scope constraint (no fold-of-folds yet). |
 | 9 | CREATE | Fold page at `wiki/folds/<fold-id>.md` linking to all child entries. |
-| 10 | GROW | Fold-of-folds (hierarchical level-stacking) is v_next scope — note as you encounter it, don't sneak it in. |
+| 10 | GROW | Fold-of-folds (hierarchical level-stacking) is v_next scope: note as you encounter it, don't sneak it in. |

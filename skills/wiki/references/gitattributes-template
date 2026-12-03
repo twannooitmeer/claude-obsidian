@@ -1,0 +1,27 @@
+# .gitattributes for a wiki vault. /wiki copies this file to the vault root as
+# `.gitattributes` when the vault is in git (or about to be).
+
+# Line endings, settled once. A vault edited from Windows, macOS and a cloud
+# clone otherwise disagrees about line endings, and `git status` lists notes as
+# modified whose content has not changed. `eol=lf` pins LF in the repository
+# and in every working tree; `text=auto` leaves real binaries alone.
+* text=auto eol=lf
+
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.webp binary
+*.pdf  binary
+*.docx binary
+*.pptx binary
+*.xlsx binary
+*.zip  binary
+
+# wiki/log.md is append-only, newest first, and no entry is ever edited. When
+# two branches each add an entry at the top, keep both instead of conflicting.
+# Not for wiki/hot.md, which is rewritten whole: union would splice two
+# versions of the same line together. GitHub's merge button ignores this rule,
+# and git applies it only on a branch that already has it, so merge the base
+# branch into yours before its pull request merges.
+wiki/log.md merge=union

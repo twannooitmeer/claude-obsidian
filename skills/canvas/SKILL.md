@@ -1,6 +1,6 @@
 ---
 name: canvas
-description: "Visual layer of the wiki. Add images, text cards, PDFs, and wiki pages to Obsidian canvas files with auto-positioning inside zones. Integrates with /banana for image capture. Triggers on: /canvas, canvas new, canvas add image, canvas add text, canvas add pdf, canvas add note, canvas zone, canvas list, canvas from banana, add to canvas, put this on the canvas, open canvas, create canvas."
+description: "Visual layer of the wiki. Add images, text cards, PDFs, and wiki pages to Obsidian canvas files with auto-positioning inside zones. Triggers on: /canvas, canvas new, canvas add image, canvas add text, canvas add pdf, canvas add note, canvas zone, canvas list, canvas from recent, add to canvas, put this on the canvas, open canvas, create canvas."
 allowed-tools: Read Write Edit Glob Grep
 ---
 
@@ -13,7 +13,7 @@ The three knowledge capture layers:
 
 A canvas is a JSON file Obsidian renders as an infinite visual board. This skill reads and writes canvas JSON directly. Read `references/canvas-spec.md` for the full format reference before making any edits. This spec aligns with the [JSON Canvas open standard](https://jsoncanvas.org/).
 
-**Substrate preference (v1.7+)**: This skill is a self-contained fallback. **Prefer `kepano/obsidian-skills`** as the authoritative substrate — its `json-canvas` skill is the canonical spec reference. If you see a `json-canvas` skill available without the `claude-obsidian:` namespace, that is kepano's version: use it for spec questions. Continue to use this `canvas` skill for the wiki-scoped *workflows* (positioning into wiki/canvases/, /banana integration, zone layout) — those are unique to claude-obsidian and live above kepano's primitive. Install kepano: `claude plugin marketplace add kepano/obsidian-skills`.
+**Substrate preference (v1.7+)**: This skill is a self-contained fallback. **Prefer `kepano/obsidian-skills`** as the authoritative substrate: its `json-canvas` skill is the canonical spec reference. If you see a `json-canvas` skill available without the `claude-obsidian:` namespace, that is kepano's version: use it for spec questions. Continue to use this `canvas` skill for the wiki-scoped *workflows* (positioning into wiki/canvases/, adding recent images, zone layout): those are unique to claude-obsidian and live above kepano's primitive. Install kepano: `claude plugin marketplace add kepano/obsidian-skills`.
 
 ---
 
@@ -175,7 +175,7 @@ wiki/canvases/design-ideas.canvas. 42 nodes (30 images, 4 text, 8 groups)
 
 ---
 
-### from banana (`/canvas from banana`) (if the banana-claude plugin is installed)
+### from recent (`/canvas from recent`)
 
 1. Check `wiki/canvases/.recent-images.txt` first (session log of newly written images).
 2. If not found or empty: use `find` with correct precedence (parentheses required. Without them `-newer` only binds to the last `-name` clause):
@@ -183,7 +183,6 @@ wiki/canvases/design-ideas.canvas. 42 nodes (30 images, 4 text, 8 groups)
    python3 -c "import time,os; open('/tmp/ten-min-ago','w').close(); os.utime('/tmp/ten-min-ago',(time.time()-600,time.time()-600))"
    find _attachments/images -newer /tmp/ten-min-ago \( -name "*.png" -o -name "*.jpg" \)
    ```
-   Note: `/banana` is an optional external skill not shipped in this plugin. If the user has it installed, the `.recent-images.txt` log will be populated. If not, the `find` command above is the fallback.
 3. If still none: show the 5 most recently modified images.
 4. Present list: "Found N recent images: [list]. Add to canvas? Which zone? (zone name / 'new [name]' / 'skip')"
 5. On confirmation: add each using the add image logic.
@@ -251,16 +250,7 @@ If a collision is detected (ID already exists in the canvas), append `-2`, `-3`,
 
 If `wiki/canvases/.recent-images.txt` exists, append any new image path written to `_attachments/images/` during this session (one path per line, keep last 20).
 
-`/canvas from banana` reads this file first, making it instant without filesystem search.
-
----
-
-## Banana Integration (if the banana-claude plugin is installed)
-
-After any `/banana` run in the same session, if the user says "add to canvas" or "put on canvas", treat it as `/canvas from banana`.
-
-When `/banana` finishes generating images, suggest:
-> "Add generated images to canvas? Run `/canvas from banana`"
+`/canvas from recent` reads this file first, making it instant without filesystem search.
 
 ---
 
@@ -292,7 +282,7 @@ When working on this skill, apply the 10-principle loop. See [`skills/think/SKIL
 | 3 | LISTEN | The user's mental model of how these items relate. The canvas should mirror that, not impose another. |
 | 4 | THINK | Layout, group hierarchy, edge structure. Spatial reasoning matters; arbitrary positions confuse. |
 | 5 | CONNECT (lat) | Edges between canvas nodes reveal hidden structure not visible in the linear wiki. |
-| 6 | CONNECT (sys) | JSON Canvas 1.0 spec + Obsidian-native rendering + banana skill for AI image gen. |
+| 6 | CONNECT (sys) | JSON Canvas 1.0 spec + Obsidian-native rendering. |
 | 7 | FEEL | A canvas should be readable at first glance, not a maze of arrows. |
 | 8 | ACCEPT | Not every project needs a canvas. Admit when prose is enough. |
 | 9 | CREATE | Write the `.canvas` JSON with stable IDs and sensible positions. |

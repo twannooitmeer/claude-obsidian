@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# setup-dragonscale.sh — opt-in installer for DragonScale Memory.
+# setup-dragonscale.sh: opt-in installer for DragonScale Memory.
 #
 # Provisions the runtime files that the wiki-ingest and wiki-lint skills
 # feature-detect. Safe to re-run (idempotent).
@@ -9,25 +9,34 @@
 # responsibility. Mechanism 1 (fold) and Mechanism 2 (addresses) have no
 # external prerequisites.
 #
-# Usage:
-#   bash bin/setup-dragonscale.sh [optional: /path/to/vault]
+# Usage (from anywhere; the vault defaults to the current directory):
+#   bash <plugin>/extras/dragonscale/bin/setup-dragonscale.sh [/path/to/vault]
+#
+# Copies the three DragonScale scripts into <vault>/scripts/, where the
+# wiki-ingest, wiki-lint and autoresearch skills feature-detect them. To turn
+# DragonScale off again, delete those three files.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VAULT="${1:-$(dirname "$SCRIPT_DIR")}"
+EXTRAS="$(dirname "$SCRIPT_DIR")"
+VAULT="${1:-$PWD}"
 
+[ -d "$VAULT/wiki" ] || { echo "ERR: $VAULT has no wiki/ folder; pass the vault path." >&2; exit 1; }
 echo "Setting up DragonScale Memory at: $VAULT"
 cd "$VAULT"
 
-# ── 1. Verify required artifacts that ship with the plugin ───────────────────
-for required in "scripts/allocate-address.sh" "scripts/tiling-check.py" "skills/wiki-fold/SKILL.md"; do
-  if [ ! -e "$required" ]; then
-    echo "ERR: missing $required. Reinstall the claude-obsidian plugin." >&2
+# ── 1. Copy the scripts into the vault ───────────────────────────────────────
+mkdir -p scripts
+for s in allocate-address.sh tiling-check.py boundary-score.py; do
+  if [ ! -f "$EXTRAS/scripts/$s" ]; then
+    echo "ERR: missing $EXTRAS/scripts/$s. Reinstall the plugin." >&2
     exit 1
   fi
+  cp "$EXTRAS/scripts/$s" "scripts/$s"
+  chmod +x "scripts/$s"
 done
-chmod +x scripts/allocate-address.sh scripts/tiling-check.py
+echo "OK  scripts/allocate-address.sh, tiling-check.py, boundary-score.py copied"
 
 # ── 2. Provision .vault-meta/ ─────────────────────────────────────────────────
 mkdir -p .vault-meta
@@ -122,6 +131,5 @@ fi
 
 echo ""
 echo "DragonScale setup complete."
-echo "See wiki/concepts/DragonScale Memory.md for the full spec."
-echo "See skills/wiki-fold/ for Mechanism 1 (log folds)."
+echo "See extras/dragonscale/docs/dragonscale-guide.md in the plugin for the full guide."
 echo "wiki-ingest and wiki-lint will now feature-detect DragonScale automatically."
