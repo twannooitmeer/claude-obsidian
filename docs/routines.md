@@ -12,7 +12,7 @@ and each one ends the same way:
 |---|---|---|
 | Fold the log | daily | `wiki/folds/`, `wiki/index.md`, `wiki/log.md` |
 | Vault doctor | weekly | nothing, or one report note |
-| Task digest | weekly | `wiki/meta/Task Digest.md` |
+| Task digest | daily or weekly | `wiki/meta/Task Digest.md` |
 | Hot cache trim | weekly | `wiki/hot.md`, `wiki/log.md` |
 | Log by year | yearly, in January | `wiki/log.md`, `wiki/log/log-<year>.md` |
 
@@ -58,23 +58,40 @@ Run the weekly vault check. Work in the vault root.
 Do not change any file other than the report note.
 ```
 
-## Task digest (weekly)
+## Task digest (daily or weekly)
 
-`scripts/task-digest.py` reads the task notes (`skills/task`) and the log: what is open,
-overdue, untouched for a month, or looks done already.
+`scripts/task-digest.py` reads the task notes (`skills/task`) and the log and picks a short
+list for the day: overdue and soon due first, then tasks whose project moved, then the rest in
+turn. It flags pending tasks that look done already (a log entry closes them, their pull request
+is merged, an Outcome is written) and counts what is open. It reads GitHub with `gh` for the pull
+request check; use `--no-github` where there is no login. It writes `.vault-meta/task-digest.json`
+(for a morning digest to read; `for_date` tells today's from a stale one),
+`.vault-meta/task-digest-history.json` and `wiki/meta/Task Digest.md`.
+
+Optional config: `.vault-meta/task-digest.config.json`, for example
+`{"owner": "you", "timezone": "Europe/Amsterdam", "publish": {"branch": "main"}}`. The keys are
+listed in `python3 scripts/task-digest.py --help`.
+
+An unattended job on a machine that owns those three files can commit them itself:
 
 ```text
-Write the weekly task digest. Work in the vault root.
+python3 scripts/task-digest.py run --publish
+```
+
+It commits only those files, rebases and pushes to `publish.branch` (default `main`), and exits 1
+if git refuses. A vault that wants a reviewed change instead uses the prompt below.
+
+```text
+Write the task digest. Work in the vault root.
 
 1. Run: python3 scripts/task-digest.py --write
-   It prints the digest and writes wiki/meta/Task Digest.md.
+   It prints the digest and writes wiki/meta/Task Digest.md and two files in .vault-meta.
 2. Do not close, edit or delete any task note, even one listed under "Looks done".
    A person decides that.
-3. Git vault: if wiki/meta/Task Digest.md changed, create a branch tasks/<today>, commit
-   only that file with the message "Task digest", push it, and open a pull request against
-   the default branch whose description is the digest's first two lines. Do not merge it.
-   Without git, stop here.
-4. Report the counts line and the pull request link in two lines.
+3. Git vault: if those files changed, create a branch tasks/<today>, commit only them with the
+   message "Task digest", push it, and open a pull request against the default branch whose
+   description is the digest's first two lines. Do not merge it. Without git, stop here.
+4. Report the "Outstanding" counts line and the pull request link in two lines.
 ```
 
 ## Hot cache trim (weekly)

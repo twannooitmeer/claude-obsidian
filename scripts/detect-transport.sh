@@ -20,6 +20,8 @@
 #   ./scripts/detect-transport.sh --peek      # print result to stdout without writing
 #   ./scripts/detect-transport.sh --force     # refresh even if existing snapshot is fresh (<7d)
 #   ./scripts/detect-transport.sh --quiet     # suppress informational stderr output
+#   ./scripts/detect-transport.sh --root DIR  # the vault to write for (default: the folder above
+#                                             # this script, which is the vault when it is vendored)
 #
 # Exit codes:
 #   0 — success (transport.json written or peeked)
@@ -52,8 +54,14 @@ while [ $# -gt 0 ]; do
     --peek)  MODE="peek" ;;
     --force) MODE="force" ;;
     --quiet) QUIET=true ;;
+    --root)
+      [ $# -ge 2 ] || { echo "ERR: --root needs a folder" >&2; exit 3; }
+      VAULT_ROOT="$(cd "$2" && pwd)" || exit 2
+      META_DIR="${VAULT_ROOT}/.vault-meta"
+      OUTPUT_FILE="${META_DIR}/transport.json"
+      shift ;;
     -h|--help)
-      sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)

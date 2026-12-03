@@ -12,7 +12,10 @@ since the last ingest and files what is worth keeping.
 
 ## Set up once
 
-Create `.vault-meta/work-repos.json`. Names below are invented:
+Nothing is required. Without `.vault-meta/work-repos.json` the script discovers every git
+repository under the file root named `dev-repos` (`docs/file-roots.md`) and also lists the pull
+requests you authored on GitHub. To choose the repositories yourself, or to change any default,
+create `.vault-meta/work-repos.json`. Names below are invented, every key is optional:
 
 ```json
 {
@@ -20,15 +23,30 @@ Create `.vault-meta/work-repos.json`. Names below are invented:
     {"name": "harbour-app", "path": "~/code/harbour-app", "github": "you/harbour-app"},
     {"name": "dock-tools", "root": "code", "path": "dock-tools"},
     {"name": "remote-only", "github": "you/remote-only"}
-  ]
+  ],
+  "discover": false,
+  "dev_root": "dev-repos",
+  "account_prs": false,
+  "output": "text",
+  "include_merges": false,
+  "notes_exclude": ["wiki/log.md", "wiki/index.md"]
 }
 ```
 
-- `path`: a local checkout. With `root`, the path is relative to that external file root on this
-  device (`docs/file-roots.md`), so one config works on every machine.
-- `github` (`owner/name`): pull requests are listed through `gh`, only when `gh` is installed and
-  signed in, and only for repos that name it. `--no-gh` skips them.
-- `name` is also what the script searches the wiki for, together with `github`.
+- `repos`: a list you keep. `path` is a local checkout. With `root`, the path is relative to that
+  external file root on this device, so one config works on every machine. `github`
+  (`owner/name`): its pull requests are listed through `gh`, when `gh` is installed and signed in.
+  `name` is also what the script searches the wiki for, together with `github`.
+- Discovery is on when there is no `repos` list, or with `"discover": true` (listed and discovered
+  repositories are merged). The root is this device's own folder from the ledger; a registered
+  device without a folder for it is told so, and another machine's `default` is not used.
+  `max_depth` and `skip_dirs` bound the walk; the vault itself and linked worktrees are left out.
+- `account_prs`: also list the pull requests you authored anywhere, merged since the watermark and
+  every open one (on by default when discovering).
+- `output` is what a bare call prints, `text` or `json`; `--json` and `--text` override it.
+- `include_merges` lists merge commits. `notes_exclude` is the notes left out when matching
+  repositories to notes; `[]` counts the log too.
+- `gh_command` (default `["gh"]`) is the command used for pull requests. `--no-gh` skips them.
 
 ## Workflow
 
@@ -42,8 +60,10 @@ python3 scripts/recent-work.py --since 2026-01-05 --json
 
 It prints, per repository with news: merged pull requests since the watermark, **every open pull
 request**, local commits on any branch since the watermark, and the wiki notes that mention the
-repository (project notes first; `log.md` and `index.md` are skipped, they mention everything).
-Warnings say what it could not do (no `gh`, a root that does not exist on this device).
+repository (`project_notes`, project notes first; `log.md` and `index.md` are skipped by default,
+they mention everything). With `account_prs`, the JSON also has a top-level `prs`: the pull requests
+you authored in any repository, which is where a session that could not push to the vault leaves
+its work. Warnings say what it could not do (no `gh`, a root that does not exist on this device).
 
 An open pull request is **proposed** work. Say it is pending; never write it up as shipped.
 
