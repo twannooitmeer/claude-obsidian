@@ -1,9 +1,9 @@
 # claude-obsidian Makefile
 # Test runner entry points for DragonScale and vault tooling.
 
-.PHONY: test test-address test-tiling test-boundary test-bm25 test-retrieve \
-        test-lock test-concurrent test-mode test-contextual setup-dragonscale \
-        setup-retrieve setup-mode clean-test-state help
+.PHONY: test test-address test-tiling test-boundary \
+        test-lock test-concurrent test-mode setup-dragonscale \
+        setup-mode clean-test-state help
 
 help:
 	@echo "claude-obsidian developer targets:"
@@ -11,18 +11,14 @@ help:
 	@echo "  make test-address     scripts/allocate-address.sh tests (shell)"
 	@echo "  make test-tiling      scripts/tiling-check.py tests (python, no ollama required)"
 	@echo "  make test-boundary    scripts/boundary-score.py tests (python, no prereqs)"
-	@echo "  make test-bm25        scripts/bm25-index.py tests (python, hermetic)"
-	@echo "  make test-retrieve    scripts/retrieve.py + rerank.py tests (python, hermetic)"
 	@echo "  make test-lock        scripts/wiki-lock.sh tests (shell, hermetic)"
 	@echo "  make test-concurrent  multi-writer correctness gate (shell, hermetic)"
 	@echo "  make test-mode        scripts/wiki-mode.py tests (python, hermetic)"
-	@echo "  make test-contextual  scripts/contextual-prefix.py cache-floor tests (python, hermetic)"
 	@echo "  make setup-dragonscale Run bin/setup-dragonscale.sh against this vault"
-	@echo "  make setup-retrieve   Run bin/setup-retrieve.sh against this vault (opt-in v1.7)"
 	@echo "  make setup-mode       Run bin/setup-mode.sh to pick a methodology mode (opt-in v1.8)"
 	@echo "  make clean-test-state Remove runtime lockfiles and tiling/embed caches"
 
-test: test-address test-tiling test-boundary test-bm25 test-retrieve test-lock test-concurrent test-mode test-contextual
+test: test-address test-tiling test-boundary test-lock test-concurrent test-mode
 	@echo ""
 	@echo "All tests passed."
 
@@ -38,13 +34,7 @@ test-boundary:
 	@echo "=== test_boundary_score.py ==="
 	@python3 tests/test_boundary_score.py
 
-test-bm25:
-	@echo "=== test_bm25_index.py ==="
-	@python3 tests/test_bm25_index.py
 
-test-retrieve:
-	@echo "=== test_retrieve.py ==="
-	@python3 tests/test_retrieve.py
 
 test-lock:
 	@echo "=== test_wiki_lock.sh ==="
@@ -58,15 +48,10 @@ test-mode:
 	@echo "=== test_wiki_mode.py ==="
 	@python3 tests/test_wiki_mode.py
 
-test-contextual:
-	@echo "=== test_contextual_prefix.py ==="
-	@python3 tests/test_contextual_prefix.py
 
 setup-dragonscale:
 	@bash bin/setup-dragonscale.sh
 
-setup-retrieve:
-	@bash bin/setup-retrieve.sh
 
 setup-mode:
 	@bash bin/setup-mode.sh

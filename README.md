@@ -1,4 +1,9 @@
 
+
+> **This is the `lite` line of a fork.** It branches from upstream v1.9.2, before the Python core,
+> and installs as the plugin `obsidian-wiki`. Why, and what differs: [FORK.md](FORK.md). What is
+> planned: [ROADMAP.md](ROADMAP.md). The text below is still upstream's v1.9.2 README.
+
 # claude-obsidian: Self-Organizing AI Second Brain for Obsidian + Claude Code
 
 <p align="center">

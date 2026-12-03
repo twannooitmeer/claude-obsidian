@@ -1,14 +1,14 @@
 {
-  "name": "claude-obsidian",
-  "version": "1.9.2",
-  "description": "Claude + Obsidian knowledge companion. Sets up a persistent, compounding wiki vault (Karpathy's LLM Wiki pattern). v1.7 \"Compound Vault\" + v1.8 methodology modes close 5 of 5 priority gaps from the May 2026 compass artifact. Ships: substrate alignment with kepano/obsidian-skills, default Obsidian CLI transport, hybrid retrieval (contextual prefix + BM25 + cosine rerank per Anthropic's Sept 2024 research), per-file advisory locking for multi-writer safety, pre-commit verifier agent, AND methodology modes (LYT / PARA / Zettelkasten / Generic) for first-class organizational support no other Claude+Obsidian competitor offers. v1.7.x audit closure: every BLOCKER + HIGH + MEDIUM + LOW finding from the v1.7.0 audit is CLOSED or DEFERRED-with-rationale. Optional DragonScale Memory extension (log folds, deterministic addresses, semantic tiling lint, boundary-first autoresearch).",
+  "name": "obsidian-wiki",
+  "version": "1.10.0-dev",
+  "description": "Obsidian + Claude Code wiki vault skills (Karpathy's LLM Wiki pattern), lite line: Markdown skills plus small stdlib helpers. Runs on native Windows, macOS, Linux and cloud sessions with no WSL, no pip install, no model and no index. Maintained fork of AgriciDaniel/claude-obsidian v1.9.2.",
   "author": {
-    "name": "AgriciDaniel",
-    "url": "https://github.com/AgriciDaniel"
+    "name": "Twan Nooitmeer",
+    "url": "https://github.com/twannooitmeer"
   },
   "license": "MIT",
-  "homepage": "https://github.com/AgriciDaniel/claude-obsidian",
-  "repository": "https://github.com/AgriciDaniel/claude-obsidian",
+  "homepage": "https://github.com/twannooitmeer/claude-obsidian",
+  "repository": "https://github.com/twannooitmeer/claude-obsidian",
   "keywords": [
     "obsidian",
     "knowledge-base",
@@ -24,5 +24,11 @@
     "pkm",
     "canvas",
     "visual"
+  ],
+  "contributors": [
+    {
+      "name": "AgriciDaniel",
+      "url": "https://github.com/AgriciDaniel"
+    }
   ]
 }

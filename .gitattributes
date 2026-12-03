@@ -1,0 +1,11 @@
+# LF everywhere, so a Windows laptop, a Mac and a cloud clone agree.
+* text=auto eol=lf
+*.png  binary
+*.jpg  binary
+*.gif  binary
+*.pdf  binary
+
+# wiki/log.md is append-only, newest first, and no entry is ever edited. When two
+# branches each add an entry, keep both instead of conflicting. Not for hot.md,
+# which is rewritten whole.
+wiki/log.md merge=union
