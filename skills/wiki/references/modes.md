@@ -19,7 +19,7 @@ nothing hardcodes a folder. For example, Mode E on top of the generic mode:
 }
 ```
 
-Then `wiki-mode.py route paper "Attention Is All You Need"` answers `wiki/papers/...`, and
+Then `wiki-mode.py route paper "A Study of Example Systems"` answers `wiki/papers/...`, and
 `wiki-mode.py folders` lists the folders to create. The raw folder is `raw/` in every preset
 (`.raw/` is still recognised in a vault that has it).
 
