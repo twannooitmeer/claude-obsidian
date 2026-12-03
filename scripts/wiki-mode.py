@@ -313,9 +313,19 @@ def safe_folder(folder):
     return "/".join(parts)
 
 
+_last_zettel_id = ""
+
+
 def mint_zettel_id():
-    """YYYYMMDDHHMMSSffffff, UTC; microseconds keep rapid calls distinct."""
-    return datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+    """YYYYMMDDHHMMSSffffff, UTC. The clock on Windows ticks about every
+    15 ms, so two rapid calls can read the same time; a repeat is bumped by
+    one so IDs from one process are always distinct and increasing."""
+    global _last_zettel_id
+    zid = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+    if zid <= _last_zettel_id:
+        zid = str(int(_last_zettel_id) + 1).zfill(20)
+    _last_zettel_id = zid
+    return zid
 
 
 # ── routing ─────────────────────────────────────────────────────────────────
