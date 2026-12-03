@@ -1,681 +1,347 @@
+# obsidian-claude-wiki
 
+A Claude Code plugin that turns an Obsidian vault into a wiki that Claude keeps: you drop in
+sources and ask questions, Claude files what it learns as linked Markdown notes, and the
+next session starts from what the last one wrote. It follows Andrej Karpathy's
+[LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) pattern.
 
-> **This is the `lite` line of a fork.** It branches from upstream v1.9.2, before the Python core,
-> and installs as the plugin `obsidian-claude-wiki`. Why, and what differs: [FORK.md](FORK.md). What is
-> planned: [ROADMAP.md](ROADMAP.md). The text below is still upstream's v1.9.2 README.
+This is the `lite` line of [AgriciDaniel/claude-obsidian](https://github.com/AgriciDaniel/claude-obsidian),
+forked from its v1.9.2. It runs wherever you can reach your vault: native Windows, macOS,
+Linux and a cloud session's clone of the vault. The skills are Markdown, and the helpers are
+small Python 3.8 or shell scripts with nothing to install.
 
-# claude-obsidian: Self-Organizing AI Second Brain for Obsidian + Claude Code
+- [What you get](#what-you-get)
+- [The six rules of this line](#the-six-rules-of-this-line)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Skills](#skills)
+- [Helpers](#helpers)
+- [Vault layout: PARA and the other modes](#vault-layout-para-and-the-other-modes)
+- [Several sessions, one vault](#several-sessions-one-vault)
+- [Search](#search)
+- [Vendoring: the skills inside the vault](#vendoring-the-skills-inside-the-vault)
+- [Arriving in 1.10](#arriving-in-110)
+- [Relation to upstream](#relation-to-upstream)
+- [Limits](#limits)
 
-<p align="center">
-  <img src="wiki/meta/claude-obsidian-gif-cover-16x9.gif" alt="claude-obsidian: persistent compounding wiki vault for Claude Code and Obsidian" width="100%" />
-</p>
+## What you get
 
-[![GitHub stars](https://img.shields.io/github/stars/AgriciDaniel/claude-obsidian?style=flat&color=e8734a)](https://github.com/AgriciDaniel/claude-obsidian/stargazers)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/AgriciDaniel/claude-obsidian?color=blue)](https://github.com/AgriciDaniel/claude-obsidian/releases/latest)
-[![CI](https://github.com/AgriciDaniel/claude-obsidian/actions/workflows/test.yml/badge.svg)](https://github.com/AgriciDaniel/claude-obsidian/actions/workflows/test.yml)
-[![Claude Code](https://img.shields.io/badge/Claude_Code-plugin-8B5CF6)](https://code.claude.com/docs/en/discover-plugins)
-[![Obsidian](https://img.shields.io/badge/Obsidian-v1.9.10%2B-7c3aed)](https://obsidian.md)
-[![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Compatible-blue)](https://agentskills.io)
-[![Community](https://img.shields.io/badge/AI%20Marketing%20Hub-Pro%20community-purple)](https://www.skool.com/ai-marketing-hub-pro)
-[![Blog Post](https://img.shields.io/badge/Deep_Dive-Blog_Post-22c55e)](https://agricidaniel.com/blog/claude-obsidian-ai-second-brain)
+- `/wiki` scaffolds a vault (PARA by default) and routes requests to the other skills.
+- **Ingest**: a file, a URL or a batch becomes a source page plus the concept, entity and
+  project pages it touches, each citing the source.
+- **Query**: answers come from the vault's own notes, found with `vault-search`, with
+  citations; a good answer can be filed back as a note.
+- **Save, research, lint, fold**: file a conversation, run a research loop, check the
+  vault's health, roll the log up.
+- A **hot cache** (`wiki/hot.md`) that the next session reads first, and an append-only
+  **log** (`wiki/log.md`).
 
-Claude + Obsidian knowledge companion and self-organizing AI second brain. A running AI notetaker that builds and maintains a persistent, compounding wiki vault. Every source you add gets integrated. Every question you ask pulls from everything that has been read. Knowledge compounds like interest.
+## The six rules of this line
 
-Open-source Obsidian AI plugin for AI note-taking, personal knowledge management (PKM), second-brain workflows, and a private Notion alternative. **15 Claude Code skills**, multi-agent support, multi-writer safe (v1.7+), first-class methodology modes (LYT / PARA / Zettelkasten / Generic via v1.8), and the 10-principle thinking framework (v1.9). Based on [Andrej Karpathy's LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f).
+From [FORK.md](FORK.md), in plain words:
 
-> **Two ways to get this skill.** Pick the one that fits how you work.
->
-> - 🌐 **Public open-source build** (latest: `v1.9.2`, recommended): the free, MIT-licensed release on [Daniel Agrici's GitHub](https://github.com/AgriciDaniel/claude-obsidian). Open to anyone, no membership required. Ships everything: v1.7 Compound Vault, v1.8 methodology modes, and the v1.9 thinking framework plus audit hardening.
-> - ⚡ **AI Marketing Hub Pro**: the same MIT-licensed core, plus earliest access to in-development features before they land here, direct collaboration, and the [Pro community](https://www.skool.com/ai-marketing-hub-pro). Pro members install from the [AI Marketing Hub](https://github.com/AI-Marketing-Hub) org mirror (swap note under Option 2 below).
+1. **Skills are Markdown.** No skill needs a package installed before it can run.
+2. **Helpers are small and use only the standard library.** Python 3.8 or later, or shell
+   that also runs in Git Bash. No `pip install`, no model download, no index to build, no
+   local service.
+3. **Every platform can write.** Native Windows, macOS, Linux and a cloud clone. CI runs on
+   all three operating systems.
+4. **Your conventions are configuration.** Folder names, page types and tag rules live in
+   `.vault-meta/mode.json`, not in code. PARA is the default.
+5. **Git is optional.** A vault in a synced folder without git loses history, not function.
+   A vault in git gets safe work from several sessions at once.
+6. **Nothing private ships.** No client names, hostnames or personal paths in this
+   repository.
 
-> ✨ **v1.7 "Compound Vault" refoundation**: Obsidian CLI as default transport, hybrid retrieval (contextual prefix + BM25 + cosine rerank per [Anthropic's Sept 2024 research](https://www.anthropic.com/news/contextual-retrieval)), per-file advisory locking that closes a latent multi-writer corruption hole, and substrate alignment with [kepano/obsidian-skills](https://github.com/kepano/obsidian-skills). Full guide: [docs/compound-vault-guide.md](docs/compound-vault-guide.md). Optional [DragonScale Memory](docs/dragonscale-guide.md) extension (log folds, deterministic page addresses, semantic tiling lint, boundary-first autoresearch).
+## Install
 
----
-
-## Contents
-
-- [What It Does](#what-it-does)
-- [Why claude-obsidian?](#why-claude-obsidian)
-- [Quick Start](#quick-start)
-- [Commands](#commands)
-  - [`/wiki`: setup, scaffold, continue](#wiki-setup-scaffold-continue)
-  - [`/autoresearch`: autonomous research loop](#autoresearch-autonomous-research-loop)
-  - [`/canvas`: visual layer](#canvas-visual-layer)
-  - [`/think`: 10-principle thinking loop](#think-10-principle-thinking-loop)
-- [Methodology Modes (v1.8+)](#methodology-modes-v18)
-- [Vault Use Cases (v1.0+)](#vault-use-cases-v10)
-- [Cross-Project Knowledge Base](#cross-project-knowledge-base)
-- [What Gets Created](#what-gets-created)
-- [Architecture](#architecture)
-- [MCP Setup (Optional)](#mcp-setup-optional)
-- [Plugins](#plugins)
-- [CSS Snippets](#css-snippets-auto-enabled-by-setup-vaultsh)
-- [Banner Plugin](#banner-plugin)
-- [File Structure](#file-structure)
-- [AutoResearch Configuration](#autoresearch-programmd)
-- [Seed Vault](#seed-vault)
-- [Companion: claude-canvas](#companion-claude-canvas)
-- [FAQ](#faq)
-- [Requirements](#requirements)
-- [Uninstall](#uninstall)
-- [Contributing](#contributing)
-- [Related Projects](#related-projects)
-- [Community](#community)
-- [License](#license)
-
----
-
-## What It Does
-
-### [YouTube Demo](https://www.youtube.com/watch?v=a2hgayvr-H4)
-
-<p align="center">
-  <img src="wiki/meta/welcome-canvas.gif" alt="claude-obsidian welcome canvas: visual demo of the wiki vault workflow" width="96%" />
-</p>
-
-You drop sources. Claude reads them, extracts entities and concepts, updates cross-references, and files everything into a structured Obsidian vault. The wiki gets richer with every ingest.
-
-You ask questions. Claude reads the hot cache (recent context), scans the index, drills into relevant pages, and synthesizes an answer. It cites specific wiki pages, not training data.
-
-You lint. Claude finds orphans, dead links, stale claims, and missing cross-references. Your wiki stays healthy without manual cleanup.
-
-At the end of every session, Claude updates a hot cache. The next session starts with full recent context, no recap needed.
-
-<p align="center">
-  <img src="wiki/meta/image-example-graph-view.png" alt="Obsidian graph view showing the claude-obsidian knowledge graph with color-coded nodes for concepts, entities, and sources" width="48%" />
-  <img src="wiki/meta/image-example-wiki-map-view.png" alt="Wiki Map canvas: visual hub linking domain pages, concepts, and entities" width="48%" />
-</p>
-
----
-
-## Why claude-obsidian?
-
-Most Obsidian AI plugins are chat interfaces. They answer questions about your existing notes. claude-obsidian is a knowledge engine. It creates, organizes, maintains, and evolves your notes autonomously.
-
-| Capability | claude-obsidian | Smart Connections | Copilot |
-|---|---|---|---|
-| **Auto-organize notes** | ✅ Creates entities, concepts, cross-references | ❌ | ❌ |
-| **Contradiction flagging** | ✅ `[!contradiction]` callouts with sources | ❌ | ❌ |
-| **Session memory** | ✅ Hot cache persists between conversations | ❌ | ❌ |
-| **Vault maintenance** | ✅ 8-category lint (orphans, dead links, gaps) | ❌ | ❌ |
-| **Autonomous research** | ✅ 3-round web research with gap-filling | ❌ | ❌ |
-| **Methodology modes** | ✅ LYT / PARA / Zettelkasten / Generic (first-class) | ❌ | ❌ |
-| **Thinking framework** | ✅ 10-principle loop as invocable skill | ❌ | ❌ |
-| **Multi-model support** | ✅ Claude, Gemini, Codex, Cursor, Windsurf | ❌ Claude only | ✅ Multiple |
-| **Visual canvas** | ✅ Via [claude-canvas](https://github.com/AgriciDaniel/claude-canvas) | ❌ | ❌ |
-| **Multi-writer safe** | ✅ Per-file advisory locks (v1.7+) | ❌ | ❌ |
-| **Query with citations** | ✅ Cites specific wiki pages | ✅ Cites similar notes | ✅ Cites notes |
-| **Batch ingestion** | ✅ Parallel agents for multiple sources | ❌ | ❌ |
-| **Open source** | ✅ MIT | ✅ MIT | ⚠️ Freemium |
-
-> 📖 **Deep dive:** [I Turned Obsidian Into a Self-Organizing AI Brain](https://agricidaniel.com/blog/claude-obsidian-ai-second-brain). Full breakdown with data visualizations, market context, and workflow demos.
-
----
-
-## Quick Start
-
-> ℹ️ The commands below install the **public open-source build** from `AgriciDaniel/claude-obsidian` (recommended, no membership needed). **AI Marketing Hub Pro members** who want early access to in-development features can swap `AgriciDaniel/claude-obsidian` for `AI-Marketing-Hub/claude-obsidian` (Option 2 also swaps the plugin slug; see the note under that option).
-
-### Option 1: Clone as vault (recommended, full setup in 2 minutes)
+You need Claude Code, Git, Python 3.8 or later, and Obsidian. To check a machine (read-only,
+exit code 0 when ready):
 
 ```bash
-git clone https://github.com/AgriciDaniel/claude-obsidian
-cd claude-obsidian
-bash bin/setup-vault.sh
+bash bin/check.sh                      # macOS, Linux, Git Bash
 ```
 
-Open the folder in Obsidian: **Manage Vaults → Open folder as vault → select `claude-obsidian/`**.
+```powershell
+powershell -ExecutionPolicy Bypass -File bin\check.ps1
+```
 
-Open Claude Code in the same folder. Type `/wiki`.
+Those scripts are in this repository; to run them before installing, clone it or download
+the two files. On Windows, the skills run their shell snippets in Git Bash, which comes with
+Git for Windows.
 
-> ℹ️ `setup-vault.sh` configures `graph.json` (filter + colors), `app.json` (excludes plugin dirs), and `appearance.json` (enables CSS). Run it once before the first Obsidian open. You get the fully pre-configured graph view, color scheme, and wiki structure out of the box.
+### As a plugin
 
----
-
-### Option 2: Install as Claude Code plugin
-
-Plugin installation is a two-step process. First add the marketplace catalog, then install the plugin from it.
-
-> ℹ️ **Which version are you installing?**
->
-> - **Public (recommended, no membership):** the commands below install the free, MIT-licensed release from [`AgriciDaniel/claude-obsidian`](https://github.com/AgriciDaniel/claude-obsidian). Nothing to sign up for.
-> - **AI Marketing Hub Pro member?** For early access to in-development features, swap `AgriciDaniel/claude-obsidian` for `AI-Marketing-Hub/claude-obsidian` and the plugin slug `claude-obsidian@agricidaniel-claude-obsidian` for `claude-obsidian@ai-marketing-hub-claude-obsidian`. The org mirror requires an authenticated `gh auth login` (or GitHub PAT) with access to the `AI-Marketing-Hub` org. If `/plugin marketplace add` returns a 404, your account is not in the org yet. DM in the [Skool community](https://www.skool.com/ai-marketing-hub-pro) to get added.
+Add the marketplace by its **HTTPS** URL, naming the `lite` branch, then install:
 
 ```bash
-# Step 1: add the marketplace
-claude plugin marketplace add AgriciDaniel/claude-obsidian
-
-# Step 2: install the plugin
-claude plugin install claude-obsidian@agricidaniel-claude-obsidian
+claude plugin marketplace add "https://github.com/twannooitmeer/claude-obsidian.git#lite"
+claude plugin install obsidian-claude-wiki@twannooitmeer
 ```
 
-In any Claude Code session: `/wiki`. Claude walks you through vault setup.
-
-To check it worked:
-
-```bash
-claude plugin list
-```
-
----
-
-### Option 3: Add to an existing vault
-
-Copy `WIKI.md` into your vault root. Paste into Claude:
-
-```
-Read WIKI.md in this project. Then:
-1. Check if Obsidian is installed. If not, install it.
-2. Check if the Local REST API plugin is running on port 27124.
-3. Configure the MCP server.
-4. Ask me ONE question: "What is this vault for?"
-Then scaffold the full wiki structure.
-```
-
----
-
-## Commands
-
-| You say | Claude does |
-|---------|------------|
-| `/wiki` | Setup check, scaffold, or continue where you left off |
-| `ingest [file]` | Read source, create 8-15 wiki pages, update index and log |
-| `ingest all of these` | Batch process multiple sources, then cross-reference |
-| `what do you know about X?` | Read index, drill into relevant pages, synthesize answer |
-| `/save` | File the current conversation as a wiki note |
-| `/save [name]` | Save with a specific title (skips the naming question) |
-| `/autoresearch [topic]` | Run the autonomous research loop: search, fetch, synthesize, file |
-| `/canvas` | Open or create the visual canvas, list zones and nodes |
-| `/canvas add image [path]` | Add an image (URL or local path) to the canvas with auto-layout |
-| `/canvas add text [content]` | Add a markdown text card to the canvas |
-| `/canvas add pdf [path]` | Add a PDF document as a rendered preview node |
-| `/canvas add note [page]` | Pin a wiki page as a linked card on the canvas |
-| `/canvas zone [name]` | Add a new labeled zone to organize visual content |
-| `/canvas from banana` | Capture recently generated images onto the canvas |
-| `/think [problem]` | Apply the 10-principle thinking loop to a non-trivial problem |
-| `lint the wiki` | Health check: orphans, dead links, gaps, suggestions |
-| `update hot cache` | Refresh hot.md with latest context summary |
-
-> ✨ **Want more?** [claude-canvas](https://github.com/AgriciDaniel/claude-canvas) adds 12 templates, 6 layout algorithms, AI image generation, presentations, and full canvas orchestration. Install both, they complement each other.
-
-### `/wiki`: setup, scaffold, continue
-
-First-run setup walks through:
-
-1. Check Obsidian is installed
-2. Check Local REST API plugin (if MCP transport desired)
-3. Ask "What is this vault for?" (one question, drives the scaffold)
-4. Scaffold per chosen [Methodology Mode](#methodology-modes-v18) and [Vault Use Case](#vault-use-cases-v10)
-5. Seed `hot.md`, `index.md`, `log.md`, `wiki/meta/dashboard.base`
-6. Suggest the first ingest
-
-On subsequent runs, `/wiki` continues where you left off. It checks vault health, surfaces stale claims, and shows recent activity from `hot.md`.
-
-### `/autoresearch`: autonomous research loop
-
-Configurable program at [`skills/autoresearch/references/program.md`](skills/autoresearch/references/program.md):
-
-- Max rounds (default 3)
-- Max pages per session (default 15)
-- Source preference rules (academic, official docs, news)
-- Confidence scoring + domain constraints
-
-The loop:
-
-1. **Round 1, broad search**: decompose into 3-5 angles, run 2-3 queries per angle, fetch top 2-3 results per angle
-2. **Round 2, gap fill**: targeted searches for contradictions and missing pieces
-3. **Round 3, synthesis check** (optional): one more pass if major gaps remain
-4. **Filing**: synthesis page + source pages + entity pages + concept pages, all cross-referenced
-
-URL validation + content sanitization applied per the `## Web egress hygiene (v1.8.2+)` policy in [`skills/autoresearch/SKILL.md`](skills/autoresearch/SKILL.md): rejects `file://` / `javascript:` / RFC1918 hosts, strips `<script>` and wikilink-injection attempts, caps fetch bodies at 50KB.
-
-### `/canvas`: visual layer
-
-Add images, PDFs, notes, and AI-generated images to an Obsidian canvas. Zone management for grouping. Auto-layout positions nodes without overlap.
-
-```
-/canvas                       # open or create the canvas
-/canvas add image <path>      # add an image with auto-layout
-/canvas add pdf <path>        # render PDF as preview node
-/canvas add note <wiki-page>  # pin a wiki page as a linked card
-/canvas zone <name>           # add a labeled zone
-/canvas from banana           # capture recent banana-generated images
-```
-
-JSON Canvas 1.0 spec compliant ([`skills/canvas/references/canvas-spec.md`](skills/canvas/references/canvas-spec.md)). Full orchestration (12 templates, 6 layout algorithms, presentations) in the companion [claude-canvas](https://github.com/AgriciDaniel/claude-canvas).
-
-### `/think`: 10-principle thinking loop
-
-Apply the OBSERVE-OBSERVE-LISTEN-THINK-CONNECT-CONNECT-FEEL-ACCEPT-CREATE-GROW framework to any non-trivial problem (architectural decisions, audits, post-mortems, ambiguous user requests).
-
-```
-/think <problem statement>
-```
-
-The framework walks Claude through 10 stages with prompts at each. Use when problem novelty + irreversibility justify the discipline. See [`skills/think/SKILL.md`](skills/think/SKILL.md) for the full framework. Every other skill has a "How to think" appendix mapping the framework to its specific work. The [v1.8.0 pre-push audit](docs/audits/v1.8.0-pre-push-audit-2026-05-18.md) used this framework as its methodology spine.
-
----
-
-## Methodology Modes (v1.8+)
-
-Four organizational philosophies, opt-in via `bash bin/setup-mode.sh`. The `wiki-mode` skill (v1.8+) reads `.vault-meta/mode.json` and routes new pages accordingly. Default is `generic` (v1.7 behavior, no opinion imposed).
-
-| Mode | Philosophy | Filing convention |
-|------|-----------|-------------------|
-| **Generic** (default) | No opinion. v1.7 behavior preserved. | `wiki/sources/`, `wiki/entities/`, `wiki/concepts/`, `wiki/sessions/` |
-| **LYT** (Linking Your Thinking) | Notes link, folders don't. MOCs are the navigation primitive. | `wiki/mocs/<topic>-moc.md` + `wiki/notes/<atomic-note>.md` |
-| **PARA** (Tiago Forte) | Organize by actionability (Projects, Areas, Resources, Archives). | `wiki/projects/`, `wiki/areas/`, `wiki/resources/`, `wiki/archives/` |
-| **Zettelkasten** (Luhmann slip-box) | Atomic notes, unique IDs, dense bidirectional linking, no folders. | `wiki/<YYYYMMDDHHMMSSffffff>-<slug>.md` (flat, timestamped) |
-
-Switching modes does NOT auto-migrate existing files. Full guide: [`docs/methodology-modes-guide.md`](docs/methodology-modes-guide.md).
-
----
-
-## Vault Use Cases (v1.0+)
-
-These describe **what** your vault is for. They compose with Methodology Modes (which describe **how** it is organized).
-
-| Use case | When to use |
-|----------|-------------|
-| **A: Website** | Sitemap, content audit, SEO wiki |
-| **B: GitHub** | Codebase map, architecture wiki |
-| **C: Business** | Project wiki, competitive intelligence |
-| **D: Personal** | Second brain, goals, journal synthesis |
-| **E: Research** | Papers, concepts, thesis |
-| **F: Book/Course** | Chapter tracker, course notes |
-
-Use cases can be combined. A Business + Research vault organized in PARA is a valid composition.
-
----
-
-## Cross-Project Knowledge Base
-
-Point any Claude Code project at this vault. Add to that project's `CLAUDE.md`:
-
-```markdown
-## Wiki Knowledge Base
-Path: ~/path/to/vault
-
-When you need context not already in this project:
-1. Read wiki/hot.md first (recent context cache)
-2. If not enough, read wiki/index.md
-3. If you need domain details, read the relevant domain sub-index
-4. Only then drill into specific wiki pages
-
-Do NOT read the wiki for general coding questions or tasks unrelated to [domain].
-```
-
-Your executive assistant, coding projects, and content workflows all draw from the same knowledge base.
-
----
-
-## What Gets Created
-
-A typical scaffold creates:
-
-- Folder structure for your chosen use case + methodology mode
-- `wiki/index.md`: master catalog
-- `wiki/log.md`: append-only operation log
-- `wiki/hot.md`: recent context cache
-- `wiki/overview.md`: executive summary
-- `wiki/meta/dashboard.base`: Bases dashboard (primary, native Obsidian)
-- `wiki/meta/dashboard.md`: Legacy Dataview dashboard (optional fallback)
-- `_templates/`: Obsidian Templater templates for each note type
-- `.obsidian/snippets/vault-colors.css`: color-coded file explorer
-- Vault `CLAUDE.md`: auto-loaded project instructions
-
----
-
-## Architecture
-
-Three diagrams explain the substantive design choices of the plugin.
-
-### Vault flow
-
-Sources land in `.raw/`. The `/wiki-ingest` agent reads each source, extracts entities and concepts, files them into the appropriate `wiki/` subfolder (per active methodology mode), and updates the index, log, and hot cache. Queries read hot → index → pages in that order to keep token cost low.
-
-<p align="center">
-  <img src="assets/diagrams/vault-flow.svg" alt="Architecture diagram: sources flow into the wiki-ingest agent, which produces entity, concept, and source pages. The index and hot cache are updated. The wiki-query interface reads the cache, index, and pages to synthesize cited answers." width="100%" />
-</p>
-
-### Multi-writer safety (v1.7+)
-
-Parallel ingest sub-agents can target the same wiki page if the user batches multiple sources. `scripts/wiki-lock.sh` provides per-file advisory locks: one writer acquires, the other waits and retries on the next pass. The PostToolUse auto-commit hook checks the lock list before staging, deferring the commit while writes are in flight.
-
-<p align="center">
-  <img src="assets/diagrams/multi-writer-locking.svg" alt="Architecture diagram: two parallel writers attempt to acquire a lock on the same wiki page via wiki-lock.sh. One writer is granted, writes the page, and releases the lock. The other writer logs the skip and retries on the next pass. No corruption, no half-written pages." width="100%" />
-</p>
-
-### Hybrid retrieval (v1.7+, opt-in)
-
-The `/wiki-retrieve` skill ships a three-tier retrieval pipeline based on [Anthropic's Sept 2024 contextual retrieval research](https://www.anthropic.com/news/contextual-retrieval). BM25 is the always-on sparse layer. The contextual-prefix tier is consent-gated (`--allow-egress`) for users who want to send page bodies to the Anthropic API for prefix generation. Cosine rerank uses a local ollama model by default. The 50-query benchmark in v1.7 measured +32 percentage points top-1 accuracy and +41 percent error reduction vs the v1.6 baseline.
-
-<p align="center">
-  <img src="assets/diagrams/hybrid-retrieval.svg" alt="Architecture diagram: user query feeds both BM25 sparse search and an optional contextual-prefix Anthropic API call. Both feed a cosine rerank via local ollama embeddings. The output is a ranked list of candidates with --explain traceability for every score." width="100%" />
-</p>
-
-> ℹ️ Provision the pipeline with `bash bin/setup-retrieve.sh`. It builds the BM25 index, prompts for egress consent, and validates the ollama connection. The pipeline degrades gracefully: if any tier is unavailable, the rest still return useful results.
-
----
-
-## MCP Setup (Optional)
-
-MCP lets Claude read and write vault notes directly without copy-paste.
-
-**Option A (REST API based):**
-
-1. Install the Local REST API plugin in Obsidian
-2. Copy your API key
-3. Run:
-
-```bash
-claude mcp add-json obsidian-vault '{
-  "type": "stdio",
-  "command": "uvx",
-  "args": ["mcp-obsidian"],
-  "env": {
-    "OBSIDIAN_API_KEY": "your-key",
-    "OBSIDIAN_HOST": "127.0.0.1",
-    "OBSIDIAN_PORT": "27124",
-    "NODE_TLS_REJECT_UNAUTHORIZED": "0"
+Use the HTTPS URL, not the `owner/repo` GitHub shorthand: the shorthand makes Claude Code try
+SSH first, which fails with "Host key verification failed" on a machine that has never
+connected to github.com over SSH. The `#lite` matters too: the repository's default branch is
+a mirror of upstream, not this line.
+
+The same thing as settings, for example in a vault's `.claude/settings.json` so everyone who
+opens it gets the plugin offered:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "twannooitmeer": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/twannooitmeer/claude-obsidian.git",
+        "ref": "lite"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "obsidian-claude-wiki@twannooitmeer": true
   }
-}' --scope user
+}
 ```
 
-**Option B (filesystem based, no plugin needed):**
+The plugin is named `obsidian-claude-wiki` because `claude plugin validate` refuses a
+third-party plugin name that starts with `claude-`. The repository keeps its name.
+
+### Vendored into the vault instead
+
+If the vault is used from cloud sessions or scheduled routines, copy the skills into the
+vault rather than installing the plugin. See [Vendoring](#vendoring-the-skills-inside-the-vault).
+Do one or the other, never both.
+
+Step by step, with the Windows details: [docs/install-guide.md](docs/install-guide.md).
+
+## Quick start
+
+1. Make an empty folder for the vault:
+
+   ```bash
+   bash bin/new-vault.sh ~/Vault
+   ```
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File bin\new-vault.ps1 -Path "$HOME\Vault"
+   ```
+
+   It creates the folder and nothing in it, warns when the folder is inside OneDrive,
+   Dropbox or a similar synced folder, and never runs `git init`.
+2. In Obsidian, choose **Open folder as vault** and pick that folder. Not "Create new vault":
+   given an existing folder as its location, it creates a second folder inside it, and
+   Obsidian and Claude end up in different folders.
+3. In a terminal, `cd` into the folder, start `claude`, and type `/wiki`. It asks what the
+   vault is for, proposes PARA, scaffolds the folders, the index, log and hot cache, and asks
+   whether to use git. In a synced folder, answer no.
+4. Drop a source into `raw/articles/` and say `ingest <file>`. Ask `what do you know about
+   <topic>?`. Say `save this` at the end of a useful conversation.
+
+Then read [docs/first-week.md](docs/first-week.md); [docs/cheatsheet.md](docs/cheatsheet.md)
+is one page to keep open, and [docs/ways-of-working.md](docs/ways-of-working.md) explains the
+habits that keep a vault useful.
+
+## Skills
+
+| Skill | What it does | Say |
+|---|---|---|
+| `wiki` | Scaffolds a vault, checks its setup, routes to the skills below | `/wiki`, "set up the wiki" |
+| `wiki-ingest` | Turns a file, URL or batch into source, concept and entity pages, cites the source everywhere, records ingest status in the raw file's frontmatter | "ingest raw/articles/x.md" |
+| `wiki-query` | Answers from the vault: hot cache first, then `vault-search` hits, with citations | "what do you know about X?" |
+| `vault-search` | Ranked search over every note, used instead of grep | "find notes about X" |
+| `save` | Files the current conversation or an answer as a note | "save this" |
+| `autoresearch` | Searches the web, reads sources, files a `Research - <topic>` hub and the pages it spawns | "research X" |
+| `wiki-lint` | Health check: orphans, dead links, stale claims, missing cross-references | "lint the wiki" |
+| `wiki-fold` | Rolls the oldest log entries up into `wiki/folds/` | "fold the log" |
+| `wiki-mode` | Shows or changes the vault's mode and where each page type is filed | "which mode is this vault in?" |
+| `defuddle` | Cleans a web page to Markdown before ingest, with URL safety checks | "clean this URL" |
+| `canvas` | Adds notes, images and PDFs to an Obsidian canvas | `/canvas` |
+| `obsidian-markdown` | Reference for wikilinks, callouts, embeds, properties | used by the others |
+| `obsidian-bases` | Creates Obsidian `.base` views (tables, cards) over notes | "make a base of my projects" |
+| `wiki-cli` | Optional: reads and writes through the Obsidian 1.12 command line when it is there; the file system is always the fallback | "use the obsidian cli" |
+| `think` | A structured thinking loop for decisions and post-mortems | `/think` |
+
+The plugin also ships slash commands (`/wiki`, `/save`, `/autoresearch`, `/canvas`), two
+agents for parallel batch ingest and lint (`agents/`), and the hooks in `hooks/README.md`:
+print the hot cache at session start, remind to rewrite it when wiki pages changed, and warn
+when the log nears a fold batch. Auto-commit after each edit is off unless the vault has
+`.vault-meta/auto-commit.enabled`. Without `.git`, the hooks that need git do nothing.
+
+## Helpers
+
+All standard library, Python 3.8 or later, or bash that runs in Git Bash.
+
+| Helper | Does |
+|---|---|
+| `bin/vault-search` | Search; see [Search](#search) |
+| `scripts/wiki-mode.py` | Where a new page goes: `route <type> "<name>" --tags ...` prints the path from `.vault-meta/mode.json`, and refuses a type it does not know (exit 2) rather than guessing. Also `folders`, `raw`, `keys`, `set`, `get`. |
+| `scripts/wiki-fold.py` | The log fold as a script: picks the batch, renders the page, checks the model's prose against the entries it cites. Can run on a schedule ([docs/scheduled-fold.md](docs/scheduled-fold.md)). |
+| `scripts/wiki-lock.sh` | Advisory page locks for parallel writers, without `flock`, so it works on macOS and Git Bash |
+| `scripts/detect-transport.sh` | Finds whether the Obsidian CLI or an MCP server is available (optional; the file system is the default) |
+| `scripts/vendor.py` | Copies the skills and helpers into a vault and keeps that copy current; see [Vendoring](#vendoring-the-skills-inside-the-vault) |
+| `bin/check.sh`, `bin/check.ps1` | Prerequisite check, read-only |
+| `bin/new-vault.sh`, `bin/new-vault.ps1` | Creates an empty vault folder and prints the next steps |
+| `bin/setup-mode.sh` | Picks a mode interactively and creates its folders |
+
+How a skill finds a helper in either layout: the skills resolve the path as
+`${CLAUDE_PLUGIN_ROOT:-.}/scripts/<helper>`. Installed as a plugin, Claude Code sets
+`CLAUDE_PLUGIN_ROOT` to the plugin's folder. Vendored, it is unset and the path is relative to
+the vault root, where `vendor.py` put the helpers. `vault-search` tries
+`${CLAUDE_PLUGIN_ROOT}/bin/vault-search` and falls back to `bin/vault-search`.
+
+## Vault layout: PARA and the other modes
+
+`/wiki` scaffolds PARA unless you pick something else:
+
+```
+raw/                  sources, never edited (ingest status in their frontmatter excepted)
+wiki/
+  index.md  log.md  hot.md  overview.md
+  1. Projects/        work in motion
+  2. Areas/           ongoing responsibilities, goals, decisions
+  3. Resources/       concepts/ people/ software/ sources/ questions/ synthesis/
+  4. Archives/        finished or inactive notes, any type
+  tasks/  meta/
+_templates/           one template per page type
+.vault-meta/mode.json the mode and its routing rules
+```
+
+A note's `type:` decides its folder, and `scripts/wiki-mode.py route` answers the path, so no
+skill hardcodes one. Folder names, subfolders and the tag rules that pick a subfolder are all
+in `.vault-meta/mode.json`; change them there.
+
+The other modes stay available: **Generic** (flat `concepts/`, `entities/`, `sources/`),
+**LYT** (maps of content and atomic notes) and **Zettelkasten** (timestamped IDs, flat). The
+six vault-type presets from upstream (website, repository, business, personal, research,
+book) are described in `skills/wiki/references/modes.md`. Switch with `/wiki-mode` or
+`bash bin/setup-mode.sh`; existing notes are not moved.
+
+An existing vault with a hidden `.raw/` folder keeps it. New vaults get a visible `raw/`,
+because Obsidian's file explorer and most sync tools hide dot-folders.
+
+## Several sessions, one vault
+
+Two sessions, a session and a scheduled routine, or a laptop and a cloud clone can work in
+one vault at once. The rules are in [docs/multi-session.md](docs/multi-session.md):
+
+- `wiki/log.md` is append-only, newest entry first, never edited. In a git vault,
+  `.gitattributes` gives it `merge=union`, so two branches that each added an entry merge
+  without a conflict.
+- `wiki/hot.md` is overwritten whole, about 500 words, one line per open thread.
+- A page two writers may touch is locked with `scripts/wiki-lock.sh`.
+
+The log only grows. `wiki-fold` rolls the oldest 16 entries (2^k, configurable) into a page in
+`wiki/folds/`; the Stop hook says when a batch is ready. `scripts/wiki-fold.py` does the
+deterministic part and can run daily as a routine or a cron job: it opens a pull request in a
+git vault, or writes in place without git. See [docs/scheduled-fold.md](docs/scheduled-fold.md).
+
+## Search
+
+`bin/vault-search` is one Python file. It reads the whole vault on every run (about a second
+for a thousand notes), so there is no index to build or keep fresh, and it works the same in
+a cloud clone. It ranks heading-level sections by their words (BM25), boosts titles, aliases
+and tags, adds notes one wikilink away from a strong hit, expands the query with the vault's
+own words, and says plainly when a term occurs nowhere.
 
 ```bash
-claude mcp add-json obsidian-vault '{
-  "type": "stdio",
-  "command": "npx",
-  "args": ["-y", "@bitbonsai/mcpvault@latest", "/path/to/your/vault"]
-}' --scope user
+python3 bin/vault-search "how do we invoice per lesson"
+python3 bin/vault-search --tag domain/finance --type project
+python3 bin/vault-search links "Some Note"
+python3 bin/vault-search outline "log"
 ```
 
-> ℹ️ Both transports are auto-detected by `scripts/detect-transport.sh`. The result lands in `.vault-meta/transport.json`. To pin a manual choice, edit that file and set `"manual_override": true` (v1.8.2+ honors it).
+The skills tell Claude to use it instead of grep, which finds only the notes that use your
+exact words.
 
----
+What words cannot do is find a note that answers the question in other words or another
+language. For that there is an optional, separate service,
+[vault-search-service](https://github.com/twannooitmeer/vault-search-service): set
+`VAULT_SEARCH_URL` and `VAULT_SEARCH_TOKEN`, and `vault-search` asks it first and falls back to
+the local search when it is unreachable. It needs Docker, Postgres and a local model, so it is
+not part of the plugin. How it works and what it measurably adds:
+[docs/search-by-meaning.md](docs/search-by-meaning.md).
 
-## Plugins
+## Vendoring: the skills inside the vault
 
-### Core Plugins (built into Obsidian, no install needed)
-
-| Plugin | Purpose |
-|--------|---------|
-| **Bases** | Powers `wiki/meta/dashboard.base`: native database views. Available since Obsidian v1.9.10 (August 2025). Replaces Dataview for the primary dashboard. |
-| **Properties** | Visual frontmatter editor |
-| **Backlinks**, **Outline**, **Graph view** | Standard navigation |
-
-### Pre-installed Community Plugins (ship with this vault)
-
-Enable in **Settings → Community Plugins → enable**:
-
-| Plugin | Purpose | Notes |
-|--------|---------|-------|
-| **Calendar** | Right-sidebar calendar with word count + task dots | Pre-installed |
-| **Thino** | Quick memo capture panel | Pre-installed |
-| **Excalidraw** | Freehand drawing canvas, annotate images | Pre-installed* |
-| **Banners** | Notion-style header image via `banner:` frontmatter | Pre-installed |
-
-\* Excalidraw `main.js` (8MB) is downloaded automatically by `setup-vault.sh`. It is not tracked in git.
-
-### Also install from Community Plugins (not pre-installed)
-
-| Plugin | Purpose |
-|--------|---------|
-| **Templater** | Auto-fills frontmatter from `_templates/` |
-| **Obsidian Git** | Auto-commits vault every 15 minutes |
-| **Dataview** *(optional, legacy)* | Only needed for the legacy `wiki/meta/dashboard.md` queries. The primary dashboard now uses Bases. |
-
-Also install the **[Obsidian Web Clipper](https://obsidian.md/clipper)** browser extension. Sends web pages to `.raw/` in one click.
-
----
-
-## CSS Snippets (auto-enabled by setup-vault.sh)
-
-Three snippets ship with the vault and are enabled automatically:
-
-| Snippet | Effect |
-|---------|--------|
-| `vault-colors` | Color-codes `wiki/` folders by type in the file explorer (blue = concepts, green = sources, purple = entities) |
-| `ITS-Dataview-Cards` | Turns Dataview `TABLE` queries into visual card grids: use ` ```dataviewjs ` with `.cards` class |
-| `ITS-Image-Adjustments` | Fine-grained image sizing in notes: append `\|100` to any image embed |
-
----
-
-## Banner Plugin
-
-Add to any wiki page frontmatter:
-
-```yaml
-banner: "_attachments/images/your-image.png"
-banner_icon: "🧠"
-```
-
-The page renders a full-width header image in Obsidian. Works great for hub pages and overviews.
-
----
-
-## File Structure
-
-```
-claude-obsidian/
-├── .claude-plugin/
-│   ├── plugin.json              # manifest
-│   └── marketplace.json         # distribution
-├── skills/                       # 15 Claude Code skills (v1.9.2)
-│   ├── wiki/                    # orchestrator + references
-│   ├── wiki-ingest/             # source ingestion
-│   ├── wiki-query/              # answer questions from the vault
-│   ├── wiki-lint/               # vault health check
-│   ├── wiki-cli/                # Obsidian CLI transport (v1.7+)
-│   ├── wiki-retrieve/           # hybrid retrieval (v1.7+, opt-in)
-│   ├── wiki-mode/               # methodology modes router (v1.8+)
-│   ├── wiki-fold/               # log rollup (DragonScale opt-in)
-│   ├── save/                    # /save: file conversations to wiki
-│   ├── autoresearch/            # autonomous research loop
-│   ├── canvas/                  # visual layer (images, PDFs, notes)
-│   ├── defuddle/                # web extraction wrapper
-│   ├── obsidian-bases/          # Bases schema reference
-│   ├── obsidian-markdown/       # OFM syntax reference
-│   └── think/                   # 10-principle thinking framework (v1.9+)
-├── agents/
-│   ├── verifier.md              # pre-commit audit agent (v1.7.1+)
-│   ├── wiki-ingest.md           # parallel batch ingestion agent
-│   └── wiki-lint.md             # health check agent
-├── commands/                     # slash command entry points
-├── hooks/
-│   └── hooks.json               # SessionStart + Stop + PostToolUse hooks
-├── scripts/                      # 12 helper scripts (transport, locking, retrieval, etc.)
-├── tests/                        # 9 hermetic test suites (~1240 assertions, make test)
-├── bin/                          # 5 setup scripts (setup-vault, setup-retrieve, setup-mode, etc.)
-├── _templates/                   # Obsidian Templater templates
-├── wiki/                         # seeded vault content (demo)
-│   ├── canvases/                # welcome.canvas + main.canvas
-│   ├── concepts/                # seeded: LLM Wiki Pattern, Hot Cache, Compounding Knowledge
-│   ├── entities/                # seeded: Andrej Karpathy
-│   ├── sources/                 # populated by your first ingest
-│   └── meta/
-│       ├── dashboard.base       # Bases dashboard (primary)
-│       └── dashboard.md         # Legacy Dataview dashboard (optional)
-├── docs/                         # guides + audits + release notes
-├── .raw/                         # source documents (hidden in Obsidian)
-├── .obsidian/snippets/           # vault-colors.css (3-color scheme)
-├── WIKI.md                       # full schema reference
-├── CLAUDE.md                     # project instructions
-└── README.md                     # this file
-```
-
----
-
-## AutoResearch: program.md
-
-The `/autoresearch` command is configurable. Edit [`skills/autoresearch/references/program.md`](skills/autoresearch/references/program.md) to control:
-
-- What sources to prefer (academic, official docs, news)
-- Confidence scoring rules
-- Max rounds and max pages per session
-- Domain-specific constraints
-
-The default program works for general research. Override it for your domain. A medical researcher would add "prefer PubMed". A business analyst would add "focus on market data and filings".
-
----
-
-## Seed Vault
-
-This repo ships with a seeded vault. Open it in Obsidian and you will see:
-
-- `wiki/concepts/`: LLM Wiki Pattern, Hot Cache, Compounding Knowledge
-- `wiki/entities/`: Andrej Karpathy
-- `wiki/sources/`: empty until your first ingest
-- `wiki/meta/dashboard.base`: Bases dashboard (works in any Obsidian v1.9.10+)
-- `wiki/meta/dashboard.md`: Legacy Dataview dashboard (optional fallback)
-
-The graph view will show a connected cluster of 5 pages. This is what the wiki looks like after one ingest. Add more sources and it grows from there.
-
-<p align="center">
-  <img src="wiki/meta/wiki-graph-grow.gif" alt="Animated GIF: claude-obsidian knowledge graph growing from a few seeded pages to a dense web of cross-referenced concepts after multiple ingests" width="48%" />
-  <img src="wiki/meta/workflow-loop.gif" alt="Animated GIF: claude-obsidian workflow loop showing ingest, query, lint, save, and hot-cache refresh cycle" width="48%" />
-</p>
-
----
-
-## Companion: claude-canvas
-
-For the visual layer, [claude-canvas](https://github.com/AgriciDaniel/claude-canvas) adds AI-orchestrated canvas creation: knowledge graphs, presentations, flowcharts, mood boards with 12 templates and 6 layout algorithms. Auto-detects claude-obsidian vaults.
+A cloud session (a routine, Claude Code on the web) clones the vault's repository and loads
+the skills it finds in that clone's `.claude/skills/`. A plugin installed on your laptop is
+not there, and marketplace plugins have not reliably appeared in cloud sessions. A vault that
+is used from the cloud, or by several agents, therefore carries its own copy:
 
 ```bash
-claude plugin install AgriciDaniel/claude-canvas
+python3 <plugin>/scripts/vendor.py init --root /path/to/vault   # copy, record the commit
+python3 scripts/vendor.py check     # from the vault: has the plugin moved?
+python3 scripts/vendor.py apply     # three-way merge; your own edits survive
+python3 scripts/vendor.py verify    # fails while conflict markers are left
 ```
 
----
+`init` copies `skills/` to `.claude/skills/`, `agents/` to `.claude/agents/`, `scripts/` and
+`bin/vault-search`, and the licence, and records the source commit in
+`.claude/skills/upstreams.json`. `apply` merges each file from that recorded base, so an edit
+you made to a skill is kept, and a clash is left as labelled conflict markers with a report.
 
-## FAQ
+Never install the plugin on top of a vendored copy: every skill would load twice, once as
+`wiki` and once as `obsidian-claude-wiki:wiki`, and either may answer. The hooks do not come
+with a vendored copy. Details: [docs/vendoring.md](docs/vendoring.md).
 
-**What is the best AI second brain app?**
-The best AI second brain keeps your data yours. claude-obsidian stores everything as plain Markdown files you own (no database, no lock-in, no subscription) and lets Claude read, link, and organize them into one connected knowledge graph. It is free and open source (MIT).
+## Arriving in 1.10
 
-**How do I build a second brain with AI?**
-Drop any source into the vault. Claude reads it, extracts the entities and concepts, links them to what you already have, and files it into a structured Obsidian vault. You ask questions; it answers from everything it has read and cites the pages. The knowledge base gets richer and more connected with every session.
+Being built for 1.10 alongside this documentation. Named here so you know what is coming;
+until they land, they are not in the tree.
 
-**How do I connect Claude to Obsidian as a second brain?**
-Two lines: `git clone https://github.com/AgriciDaniel/claude-obsidian`, then `cd claude-obsidian && bash bin/setup-vault.sh`. Open the folder as an Obsidian vault, open Claude Code in the same folder, and type `/wiki`. Full steps in [Quick Start](#quick-start).
+| Item | Kind |
+|---|---|
+| `scripts/vault-doctor.py` | Standard-library vault checker: type against folder, status, tags, links, filenames |
+| `scripts/hot-merge.py` | A merge driver for `wiki/hot.md`, by thread |
+| `scripts/wiki-log-rotate.py` | Moves closed years out of `wiki/log.md` once folds cover them |
+| `scripts/device-profile.py` | A per-device filter that leaves personal notes out of search and the hot cache |
+| `scripts/file-roots.py` | A ledger of folders outside the vault for binaries and code, per machine |
+| `scripts/recent-work.py` | Finds commits and merged pull requests in other repositories |
+| skills `task`, `device-setup`, `ingest-recent-work` | Session-end task notes, new-device setup, pulling outside work into project notes |
+| `docs/sub-sessions.md`, `docs/routines.md`, `docs/file-roots.md` | Briefs for sessions started by other sessions, a routine pack, the file-roots ledger |
 
-**Is there a good Notion alternative for a private, AI-powered knowledge base?**
-Yes. claude-obsidian is an open-source, local-first alternative: your notes are plain Markdown on your own disk instead of a hosted database, and AI organizes them for you. No vendor lock-in and no monthly fee.
+## Relation to upstream
 
-**Does this auto-sync across devices?**
-Not on its own. The vault is a plain folder of Markdown files. Pair with Obsidian Sync, Obsidian Git, or any file-sync tool (Syncthing, iCloud, Dropbox) for cross-device sync.
+[AgriciDaniel/claude-obsidian](https://github.com/AgriciDaniel/claude-obsidian) is the original,
+by AgriciDaniel, MIT licensed. This line branches from its v1.9.2, the last release before
+upstream rebuilt every skill around a Python package that requires Python 3.11 and refuses
+vault writes on native Windows. That design suits its goals; this line wants to run wherever
+the vault is, so it keeps the earlier shape. Upstream is checked from time to time, and a
+change that stands on its own is ported by hand and credited in [CHANGELOG.md](CHANGELOG.md)
+(the defuddle URL safety rules of upstream v2.0 are one). The licence stays MIT;
+[LICENSE](LICENSE) and [ATTRIBUTION.md](ATTRIBUTION.md) carry the credits. See
+[FORK.md](FORK.md) and [ROADMAP.md](ROADMAP.md).
 
-**Can multiple people edit the same vault safely?**
-Yes (v1.7+). Per-file advisory locking via [`scripts/wiki-lock.sh`](scripts/wiki-lock.sh) prevents concurrent writes from corrupting pages. Parallel ingest sub-agents acquire locks before writes. Stale locks self-reap after 60 seconds.
+Removed or switched off since v1.9.2:
 
-**What is the difference between `hot.md` and `index.md`?**
-`hot.md` is the recent-context cache (~500 words, refreshed each session). `index.md` is the master catalog of every page in the vault. Claude reads `hot.md` first, then `index.md`, then drills into specific pages. The two-layer design keeps token cost low for repeat queries.
+| What | Why |
+|---|---|
+| Hybrid retrieval (`wiki-retrieve`, BM25 index, contextual prefixes, rerank) | Needed a per-device index and a local Ollama, so it could not work in a cloud session. `vault-search` replaces it. |
+| Bundled Obsidian community plugins | Third-party JavaScript in the repository; the scaffold recommends plugins instead. |
+| Upstream's demo vault, audits, release notes and funding files | Upstream's own material. |
+| Per-tool rule files for Cursor, Windsurf, Gemini and Copilot | One tool-neutral [AGENTS.md](AGENTS.md) instead. |
+| The pre-commit verifier agent | Part of upstream's release process. |
+| Prompt hooks that re-read the hot cache | The command hook already prints it. |
+| Auto-commit after every edit | Now opt-in; it fights a branch and pull-request flow and means nothing without git. |
+| DragonScale page addresses and tiling | Moved to `extras/dragonscale/`, off by default; tiling needs Ollama and addresses need `flock`. The fold stayed in the plugin. |
+| The canvas skill's image-generation integration | Depended on a separate plugin. The canvas skill stays. |
 
-**Can I use this without Claude Code?**
-The skills are Agent Skills compatible (experimental support for OpenAI Codex CLI, Cursor, Windsurf, Gemini CLI, Goose). Production verification is only on Claude Code today. Cross-host install paths follow each host's conventions but skill discovery may differ.
+## Limits
 
-**How do I migrate from Dataview to Bases?**
-Both ship side-by-side. `wiki/meta/dashboard.base` is the primary; `wiki/meta/dashboard.md` is the legacy Dataview fallback. Pick one in Obsidian, the other is harmless. Bases requires Obsidian v1.9.10+ (August 2025).
+- The skills are instructions to a model. They file well most of the time, not always; read
+  what was written, and run `lint the wiki` now and then.
+- The PowerShell scripts are written for Windows PowerShell 5.1 and PowerShell 7; CI runs the
+  shell and Python on Windows, not the `.ps1` files.
+- `extras/dragonscale/` is tested on Linux only and is outside the portability rules.
+- `wiki-cli` needs Obsidian 1.12 or later with its command line enabled, and Obsidian
+  running; nothing depends on it.
+- A vendored copy does not get the hooks; copy them into the vault's `.claude/settings.json`
+  if you want them (see [docs/vendoring.md](docs/vendoring.md)).
+- `vault-search` without the service finds words, not meaning.
+- `vendor.py` needs git on the machine that runs it (the vault itself does not need git).
 
-**What is the difference between Methodology Modes (LYT/PARA/Zettelkasten) and Vault Use Cases (Website/GitHub/Business)?**
-Methodology Modes (v1.8+) control **how** pages are organized: folder structure + filename conventions. Vault Use Cases (v1.0+) describe **what** the vault is for: content type. They compose. A "Business" vault using PARA methodology is a valid configuration.
+## Contributing, security, privacy
 
-**Does this send my notes to Anthropic?**
-No by default. The optional `/wiki-retrieve` skill has API egress (`contextual-prefix.py`) gated behind the `--allow-egress` consent flag. Without that flag, retrieval is fully local (BM25 + optional ollama rerank). Web egress in `/autoresearch` follows the same opt-in principle.
-
-**What is the difference between the public build and AI Marketing Hub Pro?**
-Both share the same MIT-licensed core on [`AgriciDaniel/claude-obsidian`](https://github.com/AgriciDaniel/claude-obsidian), which is the recommended install for everyone. AI Marketing Hub Pro members get earliest access to in-development features before they ship here, plus direct collaboration and the community. There are no paid-only features in the core.
-
-**What is DragonScale Memory?**
-An optional opt-in extension (`bash bin/setup-dragonscale.sh`) that adds four memory mechanisms: log folds (rollup of past entries), deterministic page addresses (counter-based unique IDs), semantic tiling lint (chunk-boundary validation via ollama), and boundary-first autoresearch (research the vault's "frontier" first). Not required for normal use. Full guide: [`docs/dragonscale-guide.md`](docs/dragonscale-guide.md).
-
----
-
-## Requirements
-
-| Component | Minimum | Notes |
-|-----------|---------|-------|
-| Claude Code | latest | https://claude.com/claude-code |
-| Obsidian | v1.9.10+ (for Bases) | https://obsidian.md. v1.6+ works with Dataview fallback. |
-| Python | 3.10+ | For the optional retrieval pipeline and the test suite |
-| Bash | 4.0+ (or zsh) | For setup scripts |
-| Git | any | For vault auto-commits via the Obsidian Git plugin |
-
-**Optional:**
-
-- **ollama** (for local rerank in `/wiki-retrieve`)
-- **defuddle-cli** (for clean web extraction in `/defuddle`)
-- **Anthropic API key** (for `/wiki-retrieve` contextual prefix tier, opt-in via `--allow-egress`)
-- **Local REST API plugin** (for the REST-API MCP transport)
-
----
-
-## Uninstall
-
-Plugin install:
-
-```bash
-claude plugin uninstall claude-obsidian@agricidaniel-claude-obsidian
-claude plugin marketplace remove AgriciDaniel/claude-obsidian
-```
-
-Clone install (delete the folder):
-
-```bash
-rm -rf /path/to/claude-obsidian
-```
-
-Your vault content (under `wiki/`) is plain Markdown and survives uninstall. To clear the runtime state without uninstalling, run `make clean-test-state` from the repo root.
-
----
-
-## Contributing
-
-PRs welcome. Read these first:
-
-- [`CONTRIBUTING.md`](CONTRIBUTING.md): workflow, six-cut self-review checklist, commit conventions, hermetic test requirements
-- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md): Contributor Covenant v2.1
-- [`SECURITY.md`](SECURITY.md): responsible security disclosure policy
-- [`CHANGELOG.md`](CHANGELOG.md): version history (latest: v1.9.2)
-
-Issue + PR templates available under [`.github/`](.github/). CI runs `make test` + SKILL.md frontmatter validation + plugin manifest JSON validity on every PR. The pre-commit verifier agent at [`agents/verifier.md`](agents/verifier.md) applies the six-cut + agent kernel to staged diffs.
-
----
-
-## Related Projects
-
-- 🎨 [**claude-canvas**](https://github.com/AgriciDaniel/claude-canvas): visual canvas orchestration (12 templates, 6 layout algorithms, AI image generation). Companion to this plugin.
-- 📊 [**claude-ads**](https://github.com/AgriciDaniel/claude-ads): multi-platform paid advertising audit (250+ checks across Google, Meta, LinkedIn, TikTok, Microsoft, Apple, Amazon Ads).
-- 🔍 [**claude-seo**](https://github.com/AgriciDaniel/claude-seo): technical SEO + GEO audit suite.
-- 🧠 [**best-practices**](https://github.com/AgriciDaniel/best-practices): composable engineering kernel. Source for the six-cut + agent kernel that `agents/verifier.md` enforces.
-
----
-
-## Community
-
-- 📝 [**Blog post**](https://agricidaniel.com/blog/claude-obsidian-ai-second-brain): deep dive with competitor analysis, data charts, and workflow demos
-- 💬 [**AI Marketing Hub**](https://www.skool.com/ai-marketing-hub): 2,800+ members, free community
-- ⚡ [**AI Marketing Hub Pro**](https://www.skool.com/ai-marketing-hub-pro): early access to in-development features and direct collaboration
-- 🎬 [**YouTube**](https://www.youtube.com/@AgriciDaniel): tutorials and demos
-- 🔧 [**All open-source tools**](https://github.com/AgriciDaniel): claude-seo, claude-ads, claude-blog, and more
-
----
-
-## License
-
-MIT License. See [LICENSE](LICENSE) for full text. Free for personal and commercial use. Attribution appreciated but not required.
-
----
-
-## Star History
-
-<a href="https://star-history.com/#AgriciDaniel/claude-obsidian&Date">
-  <img src="https://api.star-history.com/svg?repos=AgriciDaniel/claude-obsidian&type=Date" alt="Star history chart for AgriciDaniel/claude-obsidian on GitHub" width="640" />
-</a>
-
----
-
-*Based on [Andrej Karpathy's LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f). Built by [Agrici Daniel](https://agricidaniel.com/about). Compounding knowledge is the highest-leverage habit a thinking person can build.*
+[CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md).
+Licence: MIT, see [LICENSE](LICENSE).

@@ -1,11 +1,17 @@
 # Changelog
 
-All notable changes to claude-obsidian. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
+All notable changes to claude-obsidian and, from 1.10.0, to its `lite` line (`obsidian-claude-wiki`). Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
 
-## [Unreleased] (lite: PARA as the standard)
+## [1.10.0] - unreleased (the lite line)
+
+The first release of the `lite` line, published as the `obsidian-claude-wiki` plugin. It
+branches from upstream v1.9.2 (`cb93ff6`), before upstream rebuilt its skills around a Python
+core. Everything below is relative to v1.9.2. Rules: `FORK.md`; plan: `ROADMAP.md`.
 
 ### Changed
 
+- **Renamed** to `obsidian-claude-wiki` in both manifests: `claude plugin validate` refuses a
+  third-party plugin name that starts with `claude-`. The repository keeps its name.
 - **PARA is the default mode.** `scripts/wiki-mode.py` routes by routing key (usually the note's `type:`) and tags. Folder names, per-key destinations and ordered tag-to-subfolder rules come from `.vault-meta/mode.json`, with built-in PARA defaults (`wiki/1. Projects`, `2. Areas`, `3. Resources` with `concepts/ people/ software/ sources/ questions/ synthesis/`, `4. Archives`). An unknown key exits 2 instead of guessing. Generic, LYT and Zettelkasten use the same route tables and keep working; a v1 `mode.json` is still read; a vault with no `mode.json` but the old `wiki/concepts/` layout stays Generic. New commands: `keys`, `folders`, `raw`. The vault is `--vault`, `$WIKI_VAULT` or found from the current directory, so the script works installed as a plugin or vendored into a vault.
 - **`raw/` is the default raw folder.** `.raw/` is still recognised in an existing vault, and `raw_folder` in `mode.json` can name another. Every skill asks `wiki-mode.py raw`.
 - `/wiki` scaffolds PARA first, creates folders from `wiki-mode.py folders`, and asks before `git init`.
@@ -13,10 +19,64 @@ All notable changes to claude-obsidian. Format: [Keep a Changelog](https://keepa
 - Tags are namespaced (`domain/...`) and never repeat `type:`; templates no longer seed type-echo tags.
 - `_templates/` gains project, resource, synthesis, decision and task.
 - `bin/setup-mode.sh` offers PARA first, works on the current directory's vault and seeds folders from config.
+- **`wiki-query` searches with `vault-search`** instead of scanning `index.md`.
+- **`scripts/wiki-lock.sh` runs without `flock`**: the meta-lock falls back to Python `fcntl`
+  (macOS) and an exclusive lockfile (Git Bash); on Git Bash, liveness of a holder is asked of
+  Windows. The tests are in `tests/test_wiki_lock.py`.
+- **Hooks**: auto-commit is opt-in (`.vault-meta/auto-commit.enabled`); the prompt-type
+  SessionStart and PostCompact hooks are gone; every hook is a no-op outside a vault, and the
+  ones that need git do nothing without it (`tests/test_hooks.py`).
+- `wiki/log.md` merges by union in git (`.gitattributes`, and the new
+  `skills/wiki/references/gitattributes-template`, which also pins LF line endings).
+- **`AGENTS.md` is the one instruction file**; `CLAUDE.md` imports it with `@AGENTS.md`.
+- **Documentation rewritten for this line**: `README.md`, `WIKI.md` (the schema, now short),
+  `CONTRIBUTING.md`, `SECURITY.md`, `PRIVACY.md`, and `docs/install-guide.md`.
+
+### Added
+
+- **`bin/vault-search`** and the `vault-search` skill: one standard-library search command,
+  indexed in memory on every run, with BM25 over heading sections, title, alias and tag
+  matching, query expansion from the vault's words, one-hop wikilink hits, honest "not
+  present anywhere", filters, and `links`, `outline`, `tags`, `stats`. An optional client for
+  a search-by-meaning service behind `VAULT_SEARCH_URL`. Tests and a retrieval benchmark
+  (`tests/eval_retrieval.py`).
+- **`scripts/wiki-fold.py`**: the log fold as a deterministic script with a checked model
+  step; in place without git, or as a pull request. A Stop hook warns when the backlog nears a
+  batch (upstream pull request 158). `docs/scheduled-fold.md` and `docs/multi-session.md`.
+- **`scripts/vendor.py`**: `init`, `check`, `apply`, `verify` copy the skills and helpers into
+  a vault and refresh the copy by a three-way merge from the recorded source commit, so the
+  vault's own edits survive (`docs/vendoring.md`, `tests/test_vendor.py`).
+- **Starter scripts**: `bin/check.sh` and `bin/check.ps1` (prerequisites, read-only),
+  `bin/new-vault.sh` and `bin/new-vault.ps1` (an empty folder, the "Open folder as vault"
+  advice, a warning about `.git` in a synced folder; never `git init`).
+- Docs: `docs/vendoring.md`, `docs/search-by-meaning.md`, `docs/ways-of-working.md`,
+  `docs/first-week.md`, `docs/cheatsheet.md`.
+- CI on Ubuntu, macOS and Windows (Git Bash), plus Python 3.8; `make test` runs every
+  `tests/test_*`.
 
 ### Ported
 
 - defuddle URL safety contract from upstream v2.0.0 (`6784d9e`): https only, credentials, private hosts and sensitive query parameters refused, cross-host redirects denied, `defuddle parse "$URL" --markdown`. `wiki-ingest`'s URL step checks it first.
+
+### Removed
+
+- Hybrid retrieval: `wiki-retrieve`, the BM25 index, contextual prefixes, rerank, their
+  setup script, benchmarks and tests. It needed a per-device index and a local Ollama;
+  `vault-search` replaces it.
+- The bundled Obsidian community plugins, upstream's demo vault and raw folder, audits,
+  release notes, funding and citation files, the install-guide PDF.
+- The Cursor, Windsurf, Gemini and Copilot rule files and their installer; `AGENTS.md`
+  replaces them.
+- The pre-commit verifier agent.
+- The canvas skill's image-generation integration (the canvas skill stays).
+- `docs/compound-vault-guide.md` and `docs/methodology-modes-guide.md`, which described the
+  removed retrieval pipeline and the old mode setup; the README and `skills/wiki-mode/` cover
+  what remains.
+
+### Moved
+
+- DragonScale page addresses, tiling lint and boundary scoring to `extras/dragonscale/`, off
+  by default and tested on Linux only. The fold stayed in the plugin.
 
 ## [1.9.2] - 2026-05-27 (prompt-cache hardening + path-handling robustness)
 

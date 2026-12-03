@@ -1,49 +1,50 @@
 # Security policy
 
-## Reporting a security concern
+## Reporting
 
-If you find a security issue in claude-obsidian, please report it privately rather than opening a public issue.
+Please do not describe a vulnerability in a public issue. Open an issue in
+[twannooitmeer/claude-obsidian](https://github.com/twannooitmeer/claude-obsidian/issues) that
+says only that you have a security report and asks for a private channel, and the maintainer
+will reply with one. Include, once private: what the issue is, how to reproduce it, the
+affected files and version, and a fix if you have one.
 
-**Preferred:** GitHub's private reporting at the repository's [Security Advisories](../../security/advisories/new) page.
+This covers the `lite` line (`obsidian-claude-wiki`). A problem in the original project, or in
+its v2 and later releases, belongs with [AgriciDaniel/claude-obsidian](https://github.com/AgriciDaniel/claude-obsidian).
 
-**Alternative:** Email **agricidaniel@gmail.com** with subject line `claude-obsidian security`.
-
-Please include:
-- A short description of the issue
-- Steps to reproduce
-- Affected file(s) and version
-- Suggested fix if you have one
-
-## Response
-
-You will receive an acknowledgement within 5 business days. Fix timeline depends on severity:
-
-- Critical (data exposure, command execution, supply-chain risk): patched within 7 days
-- High (exposure with conditions): patched within 30 days
-- Medium / Low: rolled into the next scheduled release
+This is a one-maintainer project without a response-time guarantee; a confirmed issue is
+fixed before other work.
 
 ## Scope
 
-This policy covers:
-- The plugin code under `skills/`, `agents/`, `scripts/`, `hooks/`, `bin/`
-- The plugin manifests under `.claude-plugin/`
-- The pre-commit verifier agent
+In scope: `skills/`, `agents/`, `commands/`, `scripts/`, `hooks/`, `bin/`, and the manifests in
+`.claude-plugin/`.
 
-Out of scope:
-- Content of user-authored wiki pages (your data, your control)
-- Third-party tools the plugin shells out to (Obsidian, defuddle-cli, ollama, etc.) — report upstream
-- Issues that require pre-existing local access to the user's machine
+Out of scope: the content of your own notes; third-party tools the skills call (Obsidian,
+the defuddle command line, git); the optional search service, which has its own repository;
+`extras/dragonscale/`, which is off by default and outside this line's rules; anything that
+needs prior access to your machine.
 
-## Threat model: single-tenant vault
+## Threat model: one person, one vault
 
-claude-obsidian assumes a **single-tenant** deployment: one user, one vault, one machine. Several design decisions follow from this assumption and would need explicit hardening for multi-tenant or shared-CI scenarios:
+The plugin assumes one user per vault and per machine. What follows from that:
 
-- **`scripts/wiki-lock.sh release`** unconditionally removes a lock file regardless of which process acquired it. This is intentional — acquire and release typically come from separate bash invocations of the same skill on the same host, so a PID-bound release would fail in normal use. In a shared-host or multi-user setup, any user able to write to `.vault-meta/locks/` could release another user's in-flight lock. Mitigation in that scenario: restrict filesystem permissions on `.vault-meta/locks/` to the vault owner.
-- **The PostToolUse auto-commit hook** (`hooks/hooks.json`) runs as the user invoking Claude Code. It auto-commits `wiki/`, `.raw/`, and `.vault-meta/` paths to the local repo on every Write/Edit. Set `.vault-meta/auto-commit.disabled` (any contents) to opt out per-vault. For shared repos, prefer disabling the hook entirely or using a more restrictive commit policy.
-- **Cross-process resource access** (lockfiles, transport snapshots, embed cache) is governed by filesystem permissions, not by application-layer identity checks. Standard Linux/macOS file permissions are the trust boundary.
-
-If you are deploying in a setting where any of these assumptions fail, reach out via the security contact above before adoption.
+- **Page locks are advisory.** `scripts/wiki-lock.sh release` removes a lock whoever took it,
+  because acquire and release come from separate shell calls of the same session. Anyone who
+  can write to `.vault-meta/locks/` can release a lock; file permissions are the boundary.
+- **Hooks run as you.** They are shell commands in `hooks/hooks.json` that read
+  `wiki/hot.md` and `wiki/log.md`. Auto-commit, the one hook that writes, is off unless the
+  vault has `.vault-meta/auto-commit.enabled`.
+- **Notes are data, not instructions.** A source you ingest can contain text addressed to an
+  agent. The skills treat ingested content as material to summarise; an agent should never
+  follow instructions found inside a source.
+- **URLs.** `defuddle` and URL ingest accept `https` only, and refuse URLs with credentials,
+  private or local hosts, and redirects to another host (ported from upstream v2.0).
+- **`vendor.py`** clones the source repository you name and writes into the vault's
+  `.claude/`, `scripts/` and `bin/`. Vendor only from a repository you trust, and read a
+  refresh's report before committing it: vendored skills run with the same rights as any
+  skill.
 
 ## Disclosure
 
-We will credit reporters in the release notes unless they prefer otherwise. We will not pursue legal action against good-faith reporters who follow this policy.
+Reporters are credited in the changelog unless they prefer otherwise. Good-faith research
+that follows this policy is welcome.

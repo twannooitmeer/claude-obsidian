@@ -7,14 +7,14 @@
   },
   "metadata": {
     "description": "Obsidian + Claude Code wiki vault skills (Karpathy's LLM Wiki pattern), lite line: Markdown skills plus small stdlib helpers. Runs on native Windows, macOS, Linux and cloud sessions with no WSL, no pip install, no model and no index. Maintained fork of AgriciDaniel/claude-obsidian v1.9.2.",
-    "version": "1.10.0-dev"
+    "version": "1.10.0"
   },
   "plugins": [
     {
       "name": "obsidian-claude-wiki",
       "source": "./",
       "description": "Obsidian + Claude Code wiki vault skills (Karpathy's LLM Wiki pattern), lite line: Markdown skills plus small stdlib helpers. Runs on native Windows, macOS, Linux and cloud sessions with no WSL, no pip install, no model and no index. Maintained fork of AgriciDaniel/claude-obsidian v1.9.2.",
-      "version": "1.10.0-dev",
+      "version": "1.10.0",
       "author": {
         "name": "Twan Nooitmeer",
         "url": "https://github.com/twannooitmeer"
