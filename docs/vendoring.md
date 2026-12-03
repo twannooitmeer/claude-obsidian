@@ -119,7 +119,7 @@ the vault's copy started from), the vault's file now, and the source at the new 
 | The source did not change the file | Left alone |
 | You never changed the file | Replaced by the new version |
 | Both changed it | Merged line by line (`git merge-file --diff3`) |
-| Both changed the same lines | Conflict markers, labelled `<<<<<<< vault` and `>>>>>>> source <label>`, with the base in between |
+| Both changed the same lines | Conflict markers, labelled `<<<<<<< vault` and `>>>>>>> upstream <label>`, with the base in between |
 | New in the source | Added |
 | Deleted in the source, unchanged here | Deleted |
 | Deleted in the source, changed here | Kept, and flagged |
@@ -152,9 +152,52 @@ python3 scripts/vendor.py verify
 ```
 
 Fails (exit 1) while any vendored file still holds conflict markers, and runs any `checks`
-listed for the upstream (each `{"run": ["python3", "tests/..."]}` is a command run from the
-vault root). It does not trip over a Markdown heading underlined with `=======`, because it
-looks for the labelled markers only. Run it before committing a refresh.
+listed for the upstream, each with an optional `why`:
+
+| Check | Meaning |
+|---|---|
+| `{"run": ["python3", "tests/..."]}` | a command run from the vault root; passes on exit 0 |
+| `{"forbid_regex": "<regex>", "in": "<file>"}` | fails if any line of the file matches (multiline) |
+| `{"forbid": "<text>", "in": "<file>"}` | fails if the text occurs in the file |
+
+It does not trip over a Markdown heading underlined with `=======`, because it looks for the
+labelled markers only. Run it before committing a refresh.
+
+### `drift`: a copy that quietly diverged
+
+```bash
+python3 scripts/vendor.py drift [--allow FILE] [--cache DIR] [--offline]
+```
+
+Lists every vendored file that differs from the recorded `base` (edited, or deleted here) and
+is not named in the allow-list. A file only in the vault, a path under `exclude`, and a CRLF-only
+difference do not count. Exit 1 on undeclared drift and on a stale allow-list entry (one that
+matches no drift any more, so the exceptions never outlive their reason); exit 0 otherwise.
+Run it from a vault's tests.
+
+The allow-list defaults to `vendor-allow.json` next to the config; each entry needs a reason,
+and `path` is a file or a folder (`upstream` optionally limits it to one upstream):
+
+```json
+{"allow": [
+  {"path": ".claude/skills/wiki", "why": "reworded for this vault's conventions"},
+  {"path": "scripts/device_profile.py", "why": "renamed from device-profile.py", "upstream": "obsidian-claude-wiki"}
+]}
+```
+
+It needs the `base` commit locally. A source that is a local path is read directly. A remote
+one is cloned once into `--cache` (default `~/.cache/vendor-py`) and fetched only when `base`
+is missing, so a primed cache runs with no network; `--offline` never fetches and exits 2 when
+the commit is not there.
+
+### `paths`, `track` and `hold`
+
+`paths` entries are `{"from": ..., "to": ...}` pairs relative to the source and the vault. Each
+side may be a folder or one file, and a file may take another name
+(`scripts/device-profile.py` to `scripts/device_profile.py`). A bare string means the same path
+on both sides. `track` is `branch:<name>` or `latest-tag`; an entry without one means
+`latest-tag`. `--root` defaults to the folder above the script when that holds the config,
+otherwise the current directory.
 
 ## How a skill finds its helpers
 

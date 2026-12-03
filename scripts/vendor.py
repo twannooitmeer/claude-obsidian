@@ -8,6 +8,7 @@ Usage (run from the vault root, or pass --root):
   vendor.py check  [--only NAME]
   vendor.py apply  [--only NAME] [--to REF] [--report FILE]
   vendor.py verify [--only NAME]
+  vendor.py drift  [--only NAME] [--allow FILE] [--cache DIR] [--offline]
 
   init    Copy the plugin's files into the vault at the tracked ref and record
           the commit they came from (`base`) in .claude/skills/upstreams.json.
@@ -22,12 +23,24 @@ Usage (run from the vault root, or pass --root):
           Exit 1: applied, but a person must look: conflicts (left as
           labelled diff3 markers) or flags, both listed in the report.
   verify  No conflict markers left in any vendored path, and every `checks`
-          command passes. Exit 0 or 1.
+          entry passes. Exit 0 or 1.
+  drift   Every vendored file that differs from the recorded `base` and is not
+          named, with a reason, in the allow-list (--allow, default
+          <config dir>/vendor-allow.json). Also fails on an allow-list entry
+          that no longer matches any drift. Needs the `base` commit locally:
+          a local source is read directly, a remote one from a cache clone
+          (--cache) that is fetched only when `base` is missing; --offline
+          never fetches. Exit 0: clean. Exit 1: undeclared drift or stale entry.
+
+  Common flags: --root (default: the folder above this script when it holds
+  the config, else the current directory), --config, --only NAME, --to REF,
+  --report FILE. An upstream with `hold` (a reason) is reported by `check` and
+  skipped by `apply` unless named with both --only and --to.
 
   Any error (network, bad config, a failed git call): exit 2.
 
-TRACK is `branch:<name>` (default `branch:lite`) or `latest-tag` (the highest
-vX.Y.Z tag). The plugin's repository also carries the tags of the project it
+TRACK is `branch:<name>` (`init` defaults to `branch:lite`; an entry without a
+`track` means `latest-tag`) or `latest-tag` (the highest vX.Y.Z tag). The plugin's repository also carries the tags of the project it
 was forked from, so `latest-tag` is only right once this line tags its own
 releases; until then track the branch.
 
@@ -45,6 +58,12 @@ How a file is merged on `apply`:
   deleted in the source, changed here          -> keep ours, FLAG
   changed in the source, deleted here          -> leave deleted, FLAG
   path under `exclude`                         -> never touched; reported
+  (`paths` entries are {"from", "to"} pairs; each may be a folder or a single
+  file, and a file may be renamed. A bare string means from == to.)
+
+Checks (per upstream, run by `verify` and after `apply`): {"run": [argv]},
+{"forbid_regex": RE, "in": FILE} and {"forbid": TEXT, "in": FILE}, each with an
+optional "why".
   file only in the vault                       -> never touched
 
 Line endings: a text file that differs from `base` only by CRLF (a Windows
@@ -95,7 +114,7 @@ ABOUT = ("Where each vendored copy came from, read and updated by scripts/vendor
 # The labels merge-file writes into conflict markers. `verify` looks for
 # exactly these, since a bare "=======" is also a Markdown setext heading.
 OURS_LABEL = "vault"
-MARKER_RE = re.compile(r"^(<<<<<<< vault$|\|\|\|\|\|\|\| source |>>>>>>> source )", re.M)
+MARKER_RE = re.compile(r"^(<<<<<<< vault$|\|\|\|\|\|\|\| (?:upstream|source) |>>>>>>> (?:upstream|source) )", re.M)
 SEMVER_TAG = re.compile(r"^v?(\d+(?:\.\d+)*)$")
 IGNORED_PARTS = {"__pycache__", ".DS_Store"}
 
@@ -179,16 +198,26 @@ class Source:
     def blob(self, sha):
         return git("cat-file", "blob", sha, cwd=self.dir, binary=True)
 
+    def changed_outside(self, base, new, mapped, limit=80):
+        """name-status lines of files changed between base and new that no
+        mapping reads, and their total."""
+        keep = [line for line in git("diff", "--name-status", base, new, cwd=self.dir).splitlines()
+                if not under(line.split("\t")[-1], mapped)]
+        return keep[:limit], len(keep)
+
     def log(self, base, new, limit=60):
         return git("log", "--format=%h %s", "-{}".format(limit), "{}..{}".format(base, new),
                    cwd=self.dir).splitlines()
+
+
+Upstream = Source  # the vault's refresh-vendored.py called it that
 
 
 def target_ref(src, u, to):
     """(ref to move to, branch name when tracking a branch)."""
     if to:
         return to, None
-    track = u.get("track", DEFAULT_TRACK)
+    track = u.get("track", "latest-tag")
     if track == "latest-tag":
         return src.latest_tag(), None
     if track.startswith("branch:"):
@@ -200,7 +229,7 @@ def target_ref(src, u, to):
 def where(src, u, new):
     rel = src.relation(u["base"], new)
     if rel == "diverged":
-        raise Failure("{}: {} and base {} do not descend from one another; the source rewrote "
+        raise Failure("{}: {} and base {} do not descend from one another; upstream rewrote "
                       "history. Decide the new base by hand.".format(u["name"], new[:7], u["base"][:7]))
     return rel
 
@@ -228,7 +257,7 @@ def merge3(ours, base, theirs, base_label, new_label):
             paths.append(str(p))
         p = subprocess.run(
             ["git", "merge-file", "-p", "--diff3",
-             "-L", OURS_LABEL, "-L", "source " + base_label, "-L", "source " + new_label] + paths,
+             "-L", OURS_LABEL, "-L", "upstream " + base_label, "-L", "upstream " + new_label] + paths,
             capture_output=True)
         if p.returncode < 0 or p.returncode > 127:
             raise Failure("git merge-file failed: " + p.stderr.decode(errors="replace").strip())
@@ -254,7 +283,10 @@ def write_file(target, data, mode):
 def walk(u):
     """(source path, vault path) for each mapping."""
     for m in u["paths"]:
-        yield m["from"], m["to"]
+        if isinstance(m, str):
+            yield m, m
+        else:
+            yield m["from"], m["to"]
 
 
 def plan_and_apply(root, src, u, base, new, base_label, new_label):
@@ -263,7 +295,7 @@ def plan_and_apply(root, src, u, base, new, base_label, new_label):
     commit over files already changed."""
     ops = []
     out = {k: [] for k in ("updated", "added", "deleted", "merged", "conflicts",
-                            "kept_deleted_in_source", "not_recreated", "excluded", "binary")}
+                            "kept_deleted_upstream", "not_recreated", "excluded", "binary")}
     for frm, to in walk(u):
         at_base, at_new = src.files(base, frm), src.files(new, frm)
         for rel in sorted(set(at_base) | set(at_new)):
@@ -288,7 +320,7 @@ def plan_and_apply(root, src, u, base, new, base_label, new_label):
                     out["deleted"].append(vault_rel)
                     ops.append((target, None, None))
                 else:
-                    out["kept_deleted_in_source"].append(vault_rel)
+                    out["kept_deleted_upstream"].append(vault_rel)
                 continue
             if ours is None:
                 if b is None:
@@ -349,6 +381,17 @@ def select(cfg, only):
 def run_checks(root, u):
     results = []
     for chk in u.get("checks", []):
+        if "forbid_regex" in chk or "forbid" in chk:
+            f = root / chk["in"]
+            text = f.read_text(encoding="utf-8", errors="replace") if f.is_file() else ""
+            if "forbid_regex" in chk:
+                n = len(re.findall(chk["forbid_regex"], text, re.M))
+                desc = "no /{}/ in {}".format(chk["forbid_regex"], chk["in"])
+            else:
+                n = text.count(chk["forbid"])
+                desc = "no `{}` in {}".format(chk["forbid"], chk["in"])
+            results.append((desc, n == 0, "{} found; {}".format(n, chk.get("why", "")).strip()))
+            continue
         if "run" not in chk:
             continue
         try:
@@ -478,17 +521,19 @@ def cmd_apply(root, config_path, only, to, report_path):
             new_label = src.label(new, branch)
             out = plan_and_apply(root, src, u, u["base"], new, u["base_label"], new_label)
             commits = src.log(u["base"], new)
+            outside, outside_total = src.changed_outside(
+                u["base"], new, [frm for frm, _ in walk(u)])
             old_label, old_base = u["base_label"], u["base"]
             u["base"], u["base_label"] = new, new_label
             # Saved per upstream, right after its files: a later failure must
             # not leave this one's base behind what was already written.
             write_config(config_path, cfg)
-            flagged = out["conflicts"] or out["kept_deleted_in_source"] or out["not_recreated"] or out["binary"]
+            flagged = out["conflicts"] or out["kept_deleted_upstream"] or out["not_recreated"] or out["binary"]
             needs_person = needs_person or bool(flagged)
             print("{}: {} -> {}: {}".format(u["name"], old_label, new_label,
                                             ", ".join("{} {}".format(len(v), k) for k, v in out.items() if v)
                                             or "no vendored file changed"))
-            report += section(u["name"], old_label, old_base, new_label, new, out, commits)
+            report += section(u["name"], old_label, old_base, new_label, new, out, commits, outside, outside_total)
     for u in ups:
         for desc, ok, detail in run_checks(root, u):
             report.append("- check `{}`: {}  {}".format(desc, "ok" if ok else "FAILED", detail))
@@ -502,25 +547,30 @@ def cmd_apply(root, config_path, only, to, report_path):
     return 1 if needs_person else 0
 
 
-def section(name, old_label, old_base, new_label, new, out, commits):
+def section(name, old_label, old_base, new_label, new, out, commits, outside=(), outside_total=0):
     lines = ["## {}: {} -> {}".format(name, old_label, new_label), "",
              "`{}` -> `{}`, {} commits shown.".format(old_base[:7], new[:7], len(commits)), ""]
     titles = [
         ("conflicts", "Conflicts (labelled diff3 markers left in the file; resolve by hand, then run verify)"),
-        ("kept_deleted_in_source", "Deleted in the source but changed here (kept ours; decide)"),
-        ("not_recreated", "Changed in the source but deleted here (left deleted; decide)"),
+        ("kept_deleted_upstream", "Deleted upstream but changed here (kept ours; decide)"),
+        ("not_recreated", "Changed upstream but deleted here (left deleted; decide)"),
         ("binary", "Binary, changed on both sides (kept ours; decide)"),
         ("merged", "Merged cleanly (both sides changed)"),
         ("updated", "Updated (unchanged here)"),
-        ("added", "Added in the source"),
-        ("deleted", "Deleted in the source (unchanged here)"),
-        ("excluded", "Changed in the source under an excluded path (not touched)"),
+        ("added", "Added upstream"),
+        ("deleted", "Deleted upstream (unchanged here)"),
+        ("excluded", "Changed upstream under an excluded path (not touched)"),
     ]
     for key, title in titles:
         if out[key]:
             lines += ["### " + title, ""] + ["- `{}`".format(p) for p in out[key]] + [""]
+    if outside:
+        more = " (first {} of {})".format(len(outside), outside_total) if outside_total > len(outside) else ""
+        lines += ["### Changed upstream outside the vendored paths" + more, "",
+                  "Not copied. Check whether a vault-root helper (bin/, scripts/) needs the same change.",
+                  "", "```"] + list(outside) + ["```", ""]
     if commits:
-        lines += ["### Source commits", "", "```"] + commits + ["```", ""]
+        lines += ["### Upstream commits", "", "```"] + commits + ["```", ""]
     return lines
 
 
@@ -539,11 +589,109 @@ def cmd_verify(root, config_path, only):
     return 0 if ok else 1
 
 
+# --- drift -------------------------------------------------------------------
+
+ALLOW = "vendor-allow.json"
+
+
+def read_allow(path):
+    """[{"path", "why", optional "upstream"}] from the allow-list file. An
+    entry without a reason is an error: the file exists to make every
+    deliberate difference say why."""
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise Failure("{}: not valid JSON ({})".format(path, e))
+    entries = data.get("allow") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        raise Failure('{}: expected {{"allow": [{{"path": ..., "why": ...}}]}}'.format(path))
+    for e in entries:
+        if not isinstance(e, dict) or not e.get("path") or not str(e.get("why", "")).strip():
+            raise Failure("{}: every entry needs a `path` and a non-empty `why`: {!r}".format(path, e))
+    return entries
+
+
+def drift_source(u, cache, offline, workdir):
+    """A Source holding u["base"]: the repository itself when it is a local
+    path, else a cache clone, fetched only when base is missing."""
+    repo = u["repo"]
+    src = Source.__new__(Source)
+    if "://" not in repo and pathlib.Path(repo).is_dir():
+        src.dir = pathlib.Path(repo)
+    else:
+        import hashlib
+        src.dir = pathlib.Path(cache) / hashlib.sha1(repo.encode("utf-8")).hexdigest()[:12]
+        if not (src.dir / ".git").exists() and not (src.dir / "HEAD").exists():
+            if offline:
+                raise Failure("{}: no cached clone of {} at {} and --offline".format(u["name"], repo, src.dir))
+            src.dir.parent.mkdir(parents=True, exist_ok=True)
+            git("clone", "--quiet", "--no-checkout", repo, str(src.dir))
+    have = lambda: subprocess.run(["git", "cat-file", "-e", u["base"] + "^{commit}"],
+                                  cwd=str(src.dir), capture_output=True).returncode == 0
+    if not have():
+        if offline:
+            raise Failure("{}: base {} is not in the local copy of {} and --offline".format(
+                u["name"], u["base"][:7], repo))
+        git("fetch", "--quiet", "origin", cwd=src.dir)
+        if not have():
+            raise Failure("{}: base {} is not in {}".format(u["name"], u["base"][:7], repo))
+    return src
+
+
+def drift_of(root, src, u):
+    """[(vault path, 'modified' | 'deleted')] for files of the source at
+    `base` that the vault's copy no longer matches. Excluded and ignored
+    paths and files only in the vault do not count."""
+    found = []
+    for frm, to in walk(u):
+        for rel, (_, blob) in sorted(src.files(u["base"], frm).items()):
+            vault_rel = to if rel == "" else to + "/" + rel
+            if ignored(vault_rel) or under(vault_rel, u.get("exclude", [])):
+                continue
+            target = root / vault_rel
+            if not target.is_file():
+                found.append((vault_rel, "deleted"))
+            elif lf(target.read_bytes()) != lf(src.blob(blob)):
+                found.append((vault_rel, "modified"))
+    return found
+
+
+def cmd_drift(root, config_path, only, allow_path, cache, offline):
+    cfg = read_config(config_path)
+    allow = read_allow(allow_path if allow_path else config_path.parent / ALLOW)
+    ok, used = True, set()
+    with tempfile.TemporaryDirectory() as d:
+        for u in select(cfg, only):
+            src = drift_source(u, cache, offline, d)
+            for path, kind in drift_of(root, src, u):
+                hit = [i for i, e in enumerate(allow)
+                       if e.get("upstream") in (None, u["name"]) and under(path, [e["path"]])]
+                if hit:
+                    used.update(hit)
+                    continue
+                print("{}: {} differs from base {}: {}".format(u["name"], path, u["base"][:7], kind))
+                ok = False
+    for i, e in enumerate(allow):
+        if i not in used and (only is None or e.get("upstream") in (None, only)):
+            print("allow-list entry matches no drift (remove it): {} ({})".format(e["path"], e["why"]))
+            ok = False
+    if ok:
+        print("drift: none beyond the allow-list ({} entries)".format(len(allow)))
+    return 0 if ok else 1
+
+
+def default_root():
+    here = pathlib.Path(__file__).resolve().parents[1]
+    return here if (here / CONFIG).is_file() else pathlib.Path(".")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.strip().split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["init", "check", "apply", "verify"])
-    ap.add_argument("--root", default=".", help="the vault (default: the current directory)")
+    ap.add_argument("command", choices=["init", "check", "apply", "verify", "drift"])
+    ap.add_argument("--root", help="the vault (default: the folder above this script when it holds the config, else the current directory)")
     ap.add_argument("--config", help="default: <root>/" + CONFIG)
     ap.add_argument("--repo", default=DEFAULT_REPO, help="init: the source repository, URL or path")
     ap.add_argument("--track", default=DEFAULT_TRACK, help="init: branch:<name> or latest-tag")
@@ -551,8 +699,12 @@ def main(argv=None):
     ap.add_argument("--only", help="check/apply/verify: one upstream by name")
     ap.add_argument("--to", help="apply: a ref to move to instead of the tracked one")
     ap.add_argument("--report", help="apply: write the report to this file instead of stdout")
+    ap.add_argument("--allow", help="drift: the allow-list file (default: <config dir>/" + ALLOW + ")")
+    ap.add_argument("--cache", default=str(pathlib.Path.home() / ".cache" / "vendor-py"),
+                    help="drift: where clones of a remote source are kept")
+    ap.add_argument("--offline", action="store_true", help="drift: never fetch")
     a = ap.parse_args(argv)
-    root = pathlib.Path(a.root).resolve()
+    root = pathlib.Path(a.root).resolve() if a.root else default_root().resolve()
     config_path = pathlib.Path(a.config) if a.config else root / CONFIG
     repo = a.repo
     if "://" not in repo and pathlib.Path(repo).is_dir():
@@ -564,6 +716,9 @@ def main(argv=None):
             return cmd_check(config_path, a.only)
         if a.command == "apply":
             return cmd_apply(root, config_path, a.only, a.to, a.report)
+        if a.command == "drift":
+            return cmd_drift(root, config_path, a.only, pathlib.Path(a.allow) if a.allow else None,
+                             a.cache, a.offline)
         return cmd_verify(root, config_path, a.only)
     except Failure as e:
         print("vendor: " + str(e), file=sys.stderr)
