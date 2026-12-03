@@ -8,7 +8,7 @@ allowed-tools: Read Write
 
 Obsidian Bases (launched 2025) turns vault notes into queryable, dynamic views. Tables, cards, lists, maps. Defined in `.base` files. No plugin required; it is a core Obsidian feature.
 
-**Substrate preference (v1.7+)**: This skill is a self-contained fallback. **Prefer `kepano/obsidian-skills`** as the authoritative substrate — its `obsidian-bases` skill is the canonical reference for Bases YAML, formulas, and view definitions. If you see an `obsidian-bases` skill available without the `claude-obsidian:` namespace, that is kepano's version: use it. The reference below is provided so the plugin remains functional when kepano's marketplace is not installed. Install: `claude plugin marketplace add kepano/obsidian-skills`. Official Bases docs: https://help.obsidian.md/bases/syntax
+**Substrate preference (v1.7+)**: This skill is a self-contained fallback. **Prefer `kepano/obsidian-skills`** as the authoritative substrate; its `obsidian-bases` skill is the canonical reference for Bases YAML, formulas, and view definitions. If you see an `obsidian-bases` skill available without the `claude-obsidian:` namespace, that is kepano's version: use it. The reference below is provided so the plugin remains functional when kepano's marketplace is not installed. Install: `claude plugin marketplace add kepano/obsidian-skills`. Official Bases docs: https://help.obsidian.md/bases/syntax
 
 ---
 
@@ -220,7 +220,7 @@ views:
 ```yaml
 filters:
   and:
-    - file.inFolder("wiki/entities/")
+    - 'type == "entity"'
     - 'file.ext == "md"'
 
 views:
@@ -241,7 +241,7 @@ views:
 ```yaml
 filters:
   and:
-    - file.inFolder("wiki/sources/")
+    - 'type == "source"'
 
 views:
   - type: table
@@ -300,7 +300,7 @@ When working on this skill, apply the 10-principle loop. See [`skills/think/SKIL
 
 | # | Principle | Application here |
 |---|-----------|-------------------|
-| 1 | OBSERVE (ext) | The `.base` YAML the user is composing — read it carefully before suggesting changes. |
+| 1 | OBSERVE (ext) | The `.base` YAML the user is composing; read it carefully before suggesting changes. |
 | 2 | OBSERVE (int) | Am I documenting yesterday's spec or today's? Bases evolves fast post-GA. |
 | 3 | LISTEN | The user's specific Bases use-case (dashboard, filter chain, computed property). |
 | 4 | THINK | Which filter operators, formula syntax, view types apply? Validate against the current spec. |

@@ -1,6 +1,6 @@
 ---
 name: wiki-cli
-description: "Default vault-mutation transport for claude-obsidian v1.7+. Wraps the Obsidian CLI (Obsidian 1.12+) as the preferred way to read, write, search, and modify vault notes from Claude — no MCP server, no REST API plugin, no TLS workarounds. Falls back to direct filesystem Read/Write/Edit when the CLI is unavailable. Triggers on: wiki-cli, obsidian cli, obsidian read, obsidian write, obsidian search, daily note, obsidian create, obsidian append, vault transport, which transport, transport detection, obsidian command line."
+description: "Default vault-mutation transport for claude-obsidian v1.7+. Wraps the Obsidian CLI (Obsidian 1.12+) as the preferred way to read, write, search, and modify vault notes from Claude; no MCP server, no REST API plugin, no TLS workarounds. Falls back to direct filesystem Read/Write/Edit when the CLI is unavailable. Triggers on: wiki-cli, obsidian cli, obsidian read, obsidian write, obsidian search, daily note, obsidian create, obsidian append, vault transport, which transport, transport detection, obsidian command line."
 allowed-tools: Read Bash
 ---
 
@@ -8,7 +8,7 @@ allowed-tools: Read Bash
 
 claude-obsidian v1.7+ standardizes on the **Obsidian CLI** (shipped with Obsidian 1.12) as the preferred transport for all vault mutations on desktop. This skill is the recipe reference for using it.
 
-**Substrate preference (v1.7+)**: This skill is a self-contained fallback. **Prefer `kepano/obsidian-skills`** (by Steph Ango, Obsidian CEO) as the authoritative substrate — its `obsidian-cli` skill is the canonical CLI reference for any Agent-Skills runtime. If you see an `obsidian-cli` skill available without the `claude-obsidian:` namespace, that is kepano's version: use it. The recipes below are provided so claude-obsidian remains functional when kepano's marketplace is not installed. Install kepano: `claude plugin marketplace add kepano/obsidian-skills`.
+**Substrate preference (v1.7+)**: This skill is a self-contained fallback. **Prefer `kepano/obsidian-skills`** (by Steph Ango, Obsidian CEO) as the authoritative substrate; its `obsidian-cli` skill is the canonical CLI reference for any Agent-Skills runtime. If you see an `obsidian-cli` skill available without the `claude-obsidian:` namespace, that is kepano's version: use it. The recipes below are provided so claude-obsidian remains functional when kepano's marketplace is not installed. Install kepano: `claude plugin marketplace add kepano/obsidian-skills`.
 
 ---
 
@@ -17,7 +17,7 @@ claude-obsidian v1.7+ standardizes on the **Obsidian CLI** (shipped with Obsidia
 | Concern | MCP (Options A/B) | Obsidian CLI |
 |---|---|---|
 | Install | Local REST API plugin + MCP server config | Built into Obsidian 1.12+ |
-| Auth | API key + TLS bypass (`NODE_TLS_REJECT_UNAUTHORIZED=0`) | None — direct subprocess |
+| Auth | API key + TLS bypass (`NODE_TLS_REJECT_UNAUTHORIZED=0`) | None; direct subprocess |
 | Latency | HTTP round-trip per call | In-process binary |
 | Failure mode | Plugin disabled → silent breakage | Binary missing → loud `command -v` failure |
 | Reentrancy | Self-MCP-calls inside Claude session can deadlock | Pure subprocess, safe |
@@ -61,7 +61,7 @@ bash scripts/detect-transport.sh --force
 
 ## Recipes (CLI-first; fallback noted inline)
 
-Each recipe shows the CLI form first. If the CLI is unavailable per the detection snapshot, fall through to the noted fallback. Variable substitution: `$VAULT` is the absolute vault root; `$NOTE` is a vault-relative path like `wiki/concepts/Foo.md`.
+Each recipe shows the CLI form first. If the CLI is unavailable per the detection snapshot, fall through to the noted fallback. Variable substitution: `$VAULT` is the absolute vault root; `$NOTE` is a vault-relative path, as `wiki-mode.py route` returns it (for example `wiki/3. Resources/concepts/Foo.md`).
 
 ### Read a note
 ```bash
@@ -144,7 +144,7 @@ obsidian-cli bookmarks "$VAULT"
 
 ## When CLI is NOT the right choice
 
-- **Mobile (iOS Share extension)**: filesystem write into `.raw/` is the only path; CLI is desktop-only.
+- **Mobile (iOS Share extension)**: filesystem write into the raw folder (`raw/`) is the only path; CLI is desktop-only.
 - **CI / headless ingest jobs**: filesystem with manual frontmatter parsing.
 - **Cross-vault operations**: CLI binds to one vault root per invocation; for federation, fall back to filesystem walks.
 - **Live edits while Obsidian is mid-save**: rare race; CLI handles it correctly but in pathological cases the v1.7 `wiki-lock.sh` advisory locks (see [skills/wiki-fold/](../wiki-fold/SKILL.md) and `agents/wiki-ingest.md`) should be acquired first.
@@ -167,11 +167,11 @@ When working on this skill, apply the 10-principle loop. See [`skills/think/SKIL
 | # | Principle | Application here |
 |---|-----------|-------------------|
 | 1 | OBSERVE (ext) | Detect which Obsidian CLI binaries are installed; check if Obsidian app is running. Read `.vault-meta/transport.json` if it exists. |
-| 2 | OBSERVE (int) | Don't be biased toward filesystem fallback when CLI is actually available — verify auto-detection caught what's installed. |
-| 3 | LISTEN | If `manual_override: true` is set in transport.json, the user has spoken — preserve their `preferred` and `fallback_chain`. |
+| 2 | OBSERVE (int) | Don't be biased toward filesystem fallback when CLI is actually available; verify auto-detection caught what's installed. |
+| 3 | LISTEN | If `manual_override: true` is set in transport.json, the user has spoken; preserve their `preferred` and `fallback_chain`. |
 | 4 | THINK | Compute the right fallback chain for this environment. CLI > MCP > filesystem; freshness check before recomputing. |
 | 5 | CONNECT (lat) | How does this transport choice affect every other skill's write? Six downstream skills depend on this snapshot. |
-| 6 | CONNECT (sys) | Schema stability of transport.json matters more than feature richness — consumers parse the JSON via simple shell idioms. |
+| 6 | CONNECT (sys) | Schema stability of transport.json matters more than feature richness; consumers parse the JSON via simple shell idioms. |
 | 7 | FEEL | Error message when no transport works should tell the user EXACTLY what to do (install CLI, configure MCP, etc.). |
 | 8 | ACCEPT | Filesystem fallback is fine. Admit when CLI doesn't exist; don't fabricate a binary that isn't there. |
 | 9 | CREATE | Write transport.json atomically (temp + rename). Round-trip `manual_override` every cycle. |

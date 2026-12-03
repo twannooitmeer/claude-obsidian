@@ -1,251 +1,488 @@
 #!/usr/bin/env python3
-"""wiki-mode.py — read + route helper for v1.8 methodology modes.
+"""wiki-mode.py: where does a new note go?
 
-Single source of truth for "which mode is this vault in" and "where should
-new content of type X be filed under mode Y." Consumed by:
+One question, one answer: given a routing key (usually the note's `type:`),
+a name and the note's tags, print the vault-relative path the note belongs
+at. Every skill that creates a page asks this script instead of hardcoding a
+folder.
 
-  - skills/wiki-ingest/SKILL.md  (where to file new source/entity/concept pages)
-  - skills/save/SKILL.md         (where to file session notes)
-  - skills/autoresearch/SKILL.md (where to file research output)
-  - bin/setup-mode.sh            (writes .vault-meta/mode.json)
+The vault's conventions are configuration, not code. Folder names, the
+destination of each routing key and the optional tag-driven subfolder rules
+are read from `.vault-meta/mode.json`; anything it leaves out falls back to
+the built-in defaults below. PARA is the default mode.
 
-If `.vault-meta/mode.json` is absent → mode = "generic" → behavior identical
-to v1.7. No skill needs to special-case the missing-config path.
+Finding the vault
+-----------------
+`--vault PATH`, else `$WIKI_VAULT`, else the nearest directory at or above
+the current one that holds `.vault-meta/` or `wiki/`, else the current
+directory. The script itself may live in the plugin (installed) or in the
+vault's own `scripts/` (vendored); either way it routes for the vault.
 
-CLI:
-  wiki-mode.py get                      # print current mode (default: generic)
-  wiki-mode.py config                   # print full config JSON
-  wiki-mode.py route TYPE NAME          # print suggested path for new content
-                                        # TYPE: source|entity|concept|session|research
-  wiki-mode.py set MODE                 # write mode (lyt|para|zettelkasten|generic)
-  wiki-mode.py id                       # mint a Zettelkasten ID (timestamp)
-  wiki-mode.py templates                # list per-mode template files
+Finding this script (the convention every skill uses)
+-----------------------------------------------------
+    python3 "${CLAUDE_PLUGIN_ROOT:-.}/scripts/wiki-mode.py" ...
+Installed as a plugin, CLAUDE_PLUGIN_ROOT points at the plugin. Vendored
+into a vault, it is unset and `./scripts/` (the vault root) is used.
 
-Exit codes:
-  0 — success
-  2 — usage error
-  3 — invalid mode string
-  4 — invalid content type
+CLI
+---
+  wiki-mode.py route KEY NAME [--tags a,b] [--mode M]   print the path
+  wiki-mode.py keys [--mode M]                          list routing keys
+  wiki-mode.py folders [--mode M]                       folders to scaffold
+  wiki-mode.py raw                                      print the raw folder
+  wiki-mode.py get                                      print the mode
+  wiki-mode.py config                                   print effective config
+  wiki-mode.py set MODE                                 write the mode
+  wiki-mode.py id                                       mint a Zettelkasten ID
+  wiki-mode.py templates                                list mode templates
+
+A routing key is a destination selector. It mostly matches a note's `type:`
+(project, concept, synthesis ...), but `session` and `research` are keys
+with no frontmatter type of the same name.
+
+Exit codes: 0 ok, 2 unknown routing key or usage error, 3 unknown mode.
+
+mode.json shape (every field optional)
+--------------------------------------
+{
+  "schema_version": 2,
+  "mode": "para",
+  "raw_folder": "raw",
+  "config": {
+    "para": {
+      "folders": {"projects": "wiki/1. Projects", "resources": "wiki/3. Resources"},
+      "routes": {
+        "project": {"folder": "{projects}",
+                    "subfolders": [{"folder": "work", "tags": ["domain/work"]},
+                                   {"folder": "home", "tags": ["domain/home"]}]},
+        "recipe":  {"folder": "{resources}/recipes"},
+        "goal":    null
+      }
+    }
+  }
+}
+
+A route is {"folder", "name", "prefix", "subfolders", "fallback"}:
+  folder      destination; `{projects}` etc. expand from `folders`
+  name        "title" keeps case and spaces (default), "slug" hyphenates
+  prefix      prepended to the name unless already there ("Research - ")
+  subfolders  ordered rules; the first whose `tags` match wins. A rule tag
+              matches a note tag that equals it or sits under it as a
+              namespace ("domain/home" matches "domain/home/garden").
+  fallback    subfolder used when rules exist and none matched
+  id          true prefixes a Zettelkasten ID (zettelkasten mode)
+A route given in mode.json updates the built-in one field by field; null
+removes the key.
 """
 
 import argparse
+import copy
 import json
+import os
 import re
 import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-VAULT_ROOT = Path(__file__).resolve().parent.parent
-META_DIR = VAULT_ROOT / ".vault-meta"
-MODE_PATH = META_DIR / "mode.json"
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 
-VALID_MODES = ("generic", "lyt", "para", "zettelkasten")
-VALID_TYPES = ("source", "entity", "concept", "session", "research")
+VALID_MODES = ("para", "generic", "lyt", "zettelkasten")
+DEFAULT_MODE = "para"
 
-DEFAULT_CONFIG = {
-    "schema_version": 1,
-    "mode": "generic",
-    "configured_at": None,
-    "config": {
-        "lyt": {
-            "moc_folder": "wiki/mocs/",
-            "notes_folder": "wiki/notes/",
-        },
-        "para": {
-            "projects_folder": "wiki/projects/",
-            "areas_folder": "wiki/areas/",
-            "resources_folder": "wiki/resources/",
-            "archives_folder": "wiki/archives/",
-        },
-        "zettelkasten": {
-            "id_format": "YYYYMMDDHHMMSSffffff",
-            "no_folders": True,
-            "root_folder": "wiki/",
-        },
-        "generic": {
-            "sources_folder": "wiki/sources/",
-            "entities_folder": "wiki/entities/",
-            "concepts_folder": "wiki/concepts/",
-            "sessions_folder": "wiki/sessions/",
-        },
+# Keys every mode answers. A mode may add more (para adds project, area ...).
+COMMON_KEYS = ("source", "entity", "concept", "session", "research",
+               "synthesis", "question", "comparison")
+
+PARA_DEFAULT = {
+    "folders": {
+        "projects": "wiki/1. Projects",
+        "areas": "wiki/2. Areas",
+        "resources": "wiki/3. Resources",
+        "archives": "wiki/4. Archives",
+        "tasks": "wiki/tasks",
+    },
+    "routes": {
+        "project":    {"folder": "{projects}"},
+        "area":       {"folder": "{areas}"},
+        "domain":     {"folder": "{areas}"},
+        "goal":       {"folder": "{areas}"},
+        "decision":   {"folder": "{areas}"},
+        "concept":    {"folder": "{resources}/concepts"},
+        "entity":     {"folder": "{resources}",
+                       "subfolders": [
+                           {"folder": "people", "tags": ["person", "people", "contact"]},
+                           {"folder": "software", "tags": [
+                               "tool", "software", "app", "library", "framework",
+                               "service", "product"]},
+                       ],
+                       "fallback": "incoming"},
+        "resource":   {"folder": "{resources}"},
+        "source":     {"folder": "{resources}/sources", "name": "slug"},
+        "session":    {"folder": "{resources}/sources", "name": "slug"},
+        "research":   {"folder": "{resources}/synthesis", "prefix": "Research - "},
+        "synthesis":  {"folder": "{resources}/synthesis"},
+        "comparison": {"folder": "{resources}/synthesis"},
+        "question":   {"folder": "{resources}/questions", "prefix": "Research - "},
+        "archive":    {"folder": "{archives}"},
+        "task":       {"folder": "{tasks}"},
     },
 }
 
+GENERIC_DEFAULT = {
+    "folders": {"wiki": "wiki"},
+    "routes": {
+        "source":     {"folder": "{wiki}/sources", "name": "slug"},
+        "entity":     {"folder": "{wiki}/entities"},
+        "concept":    {"folder": "{wiki}/concepts"},
+        "session":    {"folder": "{wiki}/sessions", "name": "slug"},
+        "research":   {"folder": "{wiki}/concepts"},
+        "synthesis":  {"folder": "{wiki}/questions"},
+        "question":   {"folder": "{wiki}/questions"},
+        "comparison": {"folder": "{wiki}/comparisons"},
+    },
+}
 
-def load_config():
-    """Return parsed mode.json, or DEFAULT_CONFIG with mode='generic' if absent."""
-    if not MODE_PATH.is_file():
-        return dict(DEFAULT_CONFIG)
+LYT_DEFAULT = {
+    "folders": {"notes": "wiki/notes", "mocs": "wiki/mocs"},
+    "routes": dict({k: {"folder": "{notes}", "name": "slug"} for k in COMMON_KEYS},
+                   moc={"folder": "{mocs}"}),
+}
+
+ZETTEL_DEFAULT = {
+    "folders": {"root": "wiki"},
+    "routes": {k: {"folder": "{root}", "name": "slug", "id": True} for k in COMMON_KEYS},
+}
+
+DEFAULTS = {"para": PARA_DEFAULT, "generic": GENERIC_DEFAULT,
+            "lyt": LYT_DEFAULT, "zettelkasten": ZETTEL_DEFAULT}
+
+# v1 (upstream v1.8) mode.json keys, still read so an older file keeps working.
+LEGACY_FOLDER_KEYS = {
+    "para": {"projects_folder": "projects", "areas_folder": "areas",
+             "resources_folder": "resources", "archives_folder": "archives"},
+    "lyt": {"notes_folder": "notes", "moc_folder": "mocs"},
+    "zettelkasten": {"root_folder": "root"},
+}
+LEGACY_GENERIC_ROUTES = {"sources_folder": ("source",), "entities_folder": ("entity",),
+                         "concepts_folder": ("concept", "research"),
+                         "sessions_folder": ("session",)}
+
+
+class UnknownKey(Exception):
+    pass
+
+
+# ── vault and config ────────────────────────────────────────────────────────
+
+def find_vault(explicit=None):
+    if explicit:
+        return Path(explicit).resolve()
+    env = os.environ.get("WIKI_VAULT")
+    if env:
+        return Path(env).resolve()
+    here = Path.cwd().resolve()
+    for d in (here,) + tuple(here.parents):
+        if (d / ".vault-meta").is_dir() or (d / "wiki").is_dir():
+            return d
+    return here
+
+
+def mode_path(vault):
+    return vault / ".vault-meta" / "mode.json"
+
+
+def detect_default_mode(vault):
+    """No mode.json: PARA, unless this is an older vault already laid out the
+    generic way (wiki/concepts or wiki/entities and no PARA folder)."""
+    w = vault / "wiki"
+    legacy = (w / "concepts").is_dir() or (w / "entities").is_dir()
+    para = any((w / f).is_dir() for f in ("1. Projects", "3. Resources"))
+    return "generic" if legacy and not para else DEFAULT_MODE
+
+
+def read_file_config(vault):
+    p = mode_path(vault)
+    if not p.is_file():
+        return None
     try:
-        loaded = json.loads(MODE_PATH.read_text(encoding="utf-8"))
-        # Merge with defaults so partially-configured files still work
-        merged = dict(DEFAULT_CONFIG)
-        merged["mode"] = loaded.get("mode", "generic")
-        merged["configured_at"] = loaded.get("configured_at")
-        loaded_config = loaded.get("config", {})
-        for k, v in loaded_config.items():
-            if k in merged["config"] and isinstance(v, dict):
-                merged["config"][k].update(v)
-        return merged
-    except (json.JSONDecodeError, OSError) as e:
-        print(f"ERR: cannot parse {MODE_PATH}: {e}", file=sys.stderr)
-        print("  Falling back to mode=generic. Re-run `bash bin/setup-mode.sh` to fix.",
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("top level is not an object")
+        return data
+    except (ValueError, OSError) as e:
+        print("wiki-mode.py: cannot parse {}: {}; using defaults.".format(p, e),
               file=sys.stderr)
-        return dict(DEFAULT_CONFIG)
+        return None
 
 
-def save_config(cfg):
-    META_DIR.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
-    fd, tmp_path = tempfile.mkstemp(prefix="mode.", suffix=".tmp", dir=str(META_DIR))
+def merge_mode(mode, user):
+    """Built-in defaults for `mode`, updated by the user's section."""
+    eff = copy.deepcopy(DEFAULTS[mode])
+    if not isinstance(user, dict):
+        return eff
+    for old, new in LEGACY_FOLDER_KEYS.get(mode, {}).items():
+        if isinstance(user.get(old), str):
+            eff["folders"][new] = user[old].rstrip("/")
+    if mode == "generic":
+        for old, keys in LEGACY_GENERIC_ROUTES.items():
+            if isinstance(user.get(old), str):
+                for k in keys:
+                    eff["routes"][k]["folder"] = user[old].rstrip("/")
+    for k, v in (user.get("folders") or {}).items():
+        if isinstance(v, str):
+            eff["folders"][k] = v.rstrip("/")
+    for k, v in (user.get("routes") or {}).items():
+        if v is None:
+            eff["routes"].pop(k, None)
+        elif isinstance(v, dict):
+            eff["routes"].setdefault(k, {}).update(v)
+    return eff
+
+
+def load_config(vault):
+    data = read_file_config(vault) or {}
+    mode = data.get("mode") or detect_default_mode(vault)
+    if mode not in VALID_MODES:
+        print("wiki-mode.py: unknown mode {!r} in mode.json; using {}.".format(
+            mode, DEFAULT_MODE), file=sys.stderr)
+        mode = DEFAULT_MODE
+    user_modes = data.get("config") or {}
+    return {
+        "schema_version": 2,
+        "mode": mode,
+        "configured_at": data.get("configured_at"),
+        "raw_folder": data.get("raw_folder"),
+        "config": {m: merge_mode(m, user_modes.get(m)) for m in VALID_MODES},
+    }
+
+
+def save_mode(vault, mode):
+    """Write `mode` into mode.json, keeping every other field the user set."""
+    data = read_file_config(vault) or {}
+    data["schema_version"] = 2
+    data["mode"] = mode
+    data["configured_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    meta = vault / ".vault-meta"
+    meta.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="mode.", suffix=".tmp", dir=str(meta))
     try:
         with open(fd, "w", encoding="utf-8") as fh:
-            fh.write(payload)
-        Path(tmp_path).replace(MODE_PATH)
+            fh.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        os.replace(tmp, str(mode_path(vault)))
     except Exception:
         try:
-            Path(tmp_path).unlink()
+            os.unlink(tmp)
         except OSError:
             pass
         raise
 
 
+def raw_folder(vault, cfg):
+    """`raw_folder` from mode.json, else `raw/` or `.raw/` if one exists,
+    else `raw` (the default for a new vault)."""
+    if cfg.get("raw_folder"):
+        return cfg["raw_folder"].rstrip("/")
+    for name in ("raw", ".raw"):
+        if (vault / name).is_dir():
+            return name
+    return "raw"
+
+
+# ── names ───────────────────────────────────────────────────────────────────
+
 def slugify(name):
-    """Filesystem-safe slug; matches the convention used by the existing skills.
-    Any run of non-word, non-hyphen characters becomes a single hyphen so that
-    'v1.8 launch! prep?' → 'v1-8-launch-prep' (not 'v18launchprep').
-    Unicode word characters (CJK, accented Latin, Cyrillic, etc.) are preserved.
-    """
+    """Hyphenated, case kept, Unicode word characters kept."""
     s = re.sub(r"[^\w\-]+", "-", name, flags=re.UNICODE)
     s = re.sub(r"-+", "-", s).strip("-")
     return s or "untitled"
 
 
 def safe_name(name):
-    """Sanitize a name that intentionally preserves case + spaces (entity/concept).
-    Strips path separators, null bytes, control characters, and leading dots or
-    hyphens so the returned string cannot escape its parent directory or be
-    interpreted as a hidden file or flag. Spaces and case are preserved.
-    """
-    cleaned = re.sub(r"[/\\\x00-\x1f]+", "", name)
-    cleaned = cleaned.lstrip(".-")
+    """Case and spaces kept; path separators, characters Windows or Obsidian
+    refuse in a filename, control characters and a leading dot or hyphen are
+    removed, so the name cannot leave its folder or hide."""
+    cleaned = re.sub(r'[/\\<>:"|?*\x00-\x1f]+', "", name).strip()
+    cleaned = cleaned.lstrip(".-").strip()
     return cleaned or "untitled"
 
 
+def safe_folder(folder):
+    """Drop empty, `.` and `..` segments from a configured folder."""
+    parts = [p for p in re.split(r"[/\\]+", folder) if p not in ("", ".", "..")]
+    return "/".join(parts)
+
+
 def mint_zettel_id():
-    """YYYYMMDDHHMMSSffffff in UTC (microsecond resolution).
-    Stable across timezones; lexicographically sortable; collision-resistant
-    against rapid back-to-back calls in the same second. Microsecond suffix
-    closes the v1.8.0 verifier LOW (two rapid mint calls produced the same
-    14-digit ID and would have generated colliding filenames).
-    """
+    """YYYYMMDDHHMMSSffffff, UTC; microseconds keep rapid calls distinct."""
     return datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
 
 
-def route_path(mode, content_type, name, cfg):
-    """Return the suggested vault-relative path for new content under `mode`."""
-    if content_type not in VALID_TYPES:
-        raise SystemExit(4)
-    slug = slugify(name)
+# ── routing ─────────────────────────────────────────────────────────────────
 
-    raw = safe_name(name)  # case + spaces preserved, but path-traversal stripped
-
-    if mode == "generic":
-        g = cfg["config"]["generic"]
-        mapping = {
-            "source":   g["sources_folder"] + slug + ".md",
-            "entity":   g["entities_folder"] + raw + ".md",  # preserve capitalization for entities
-            "concept":  g["concepts_folder"] + raw + ".md",
-            "session":  g["sessions_folder"] + slug + ".md",
-            "research": g["concepts_folder"] + raw + ".md",
-        }
-        return mapping[content_type]
-
-    if mode == "lyt":
-        notes = cfg["config"]["lyt"]["notes_folder"]
-        # All atomic notes flat in wiki/notes/; routing is the same regardless of type
-        return notes + slug + ".md"
-
-    if mode == "para":
-        p = cfg["config"]["para"]
-        mapping = {
-            # New sources land in resources/<topic>/ (we use a generic 'incoming' bucket;
-            # the user will sort into specific topics via their own workflow)
-            "source":   p["resources_folder"] + "incoming/" + slug + ".md",
-            "entity":   p["resources_folder"] + "people/" + raw + ".md",
-            "concept":  p["resources_folder"] + "concepts/" + raw + ".md",
-            # Session notes land in projects/inbox/; user reroutes to specific projects
-            "session":  p["projects_folder"] + "inbox/" + slug + ".md",
-            "research": p["resources_folder"] + slug + "/" + slug + ".md",
-        }
-        return mapping[content_type]
-
-    if mode == "zettelkasten":
-        z = cfg["config"]["zettelkasten"]
-        zid = mint_zettel_id()
-        return z["root_folder"] + f"{zid}-{slug}.md"
-
-    raise SystemExit(3)
+def tag_matches(rule_tag, tag):
+    rule_tag = rule_tag.lower().strip().rstrip("/")
+    return tag == rule_tag or tag.startswith(rule_tag + "/")
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Methodology-mode router for v1.8 Compound Vault.")
-    sub = parser.add_subparsers(dest="cmd", required=True)
+def pick_subfolder(route, tags):
+    """(subfolder, matched). '' when the route has no rules."""
+    rules = route.get("subfolders") or []
+    for rule in rules:
+        if any(tag_matches(rt, t) for rt in rule.get("tags", []) for t in tags):
+            return rule.get("folder", ""), True
+    if rules:
+        return route.get("fallback", ""), False
+    return "", True
 
-    sub.add_parser("get", help="Print current mode")
-    sub.add_parser("config", help="Print full config JSON")
 
-    sp_route = sub.add_parser("route", help="Print suggested vault path for new content")
-    sp_route.add_argument("type", choices=VALID_TYPES)
-    sp_route.add_argument("name", help="Content name (will be slugified for filenames)")
-    sp_route.add_argument("--mode", choices=VALID_MODES, default=None,
-                          help="Preview routing under MODE without writing mode.json (default: use current vault mode)")
+def route(mode_cfg, key, name, tags=()):
+    """Vault-relative path for a new note. Raises UnknownKey."""
+    routes = mode_cfg["routes"]
+    if key not in routes:
+        raise UnknownKey(key)
+    r = routes[key]
+    tagset = [t.lower().strip().lstrip("#") for t in tags if t and t.strip()]
+    folder = r.get("folder", "")
+    for fk, fv in mode_cfg["folders"].items():
+        folder = folder.replace("{" + fk + "}", fv)
+    sub, _ = pick_subfolder(r, tagset)
+    if sub:
+        folder = folder + "/" + sub
+    folder = safe_folder(folder)
 
-    sp_set = sub.add_parser("set", help="Write a mode to .vault-meta/mode.json")
-    sp_set.add_argument("mode", choices=VALID_MODES)
+    title = safe_name(name)
+    prefix = r.get("prefix", "")
+    if prefix and not title.startswith(prefix):
+        title = prefix + title
+    base = slugify(title) if r.get("name") == "slug" else title
+    if r.get("id"):
+        base = mint_zettel_id() + "-" + base
+    return (folder + "/" if folder else "") + base + ".md"
 
-    sub.add_parser("id", help="Mint a Zettelkasten ID (timestamp)")
-    sub.add_parser("templates", help="List per-mode template files")
 
-    args = parser.parse_args()
-    cfg = load_config()
+def scaffold_folders(mode_cfg):
+    """Folders a new vault in this mode starts with: every named folder, every
+    route destination and every subfolder rule (not fallbacks, which stay
+    empty until something lands there)."""
+    out = set()
+    for v in mode_cfg["folders"].values():
+        out.add(safe_folder(v))
+    for r in mode_cfg["routes"].values():
+        folder = r.get("folder", "")
+        for fk, fv in mode_cfg["folders"].items():
+            folder = folder.replace("{" + fk + "}", fv)
+        folder = safe_folder(folder)
+        out.add(folder)
+        for rule in r.get("subfolders") or []:
+            if rule.get("folder"):
+                out.add(safe_folder(folder + "/" + rule["folder"]))
+    return sorted(f for f in out if f)
 
-    if args.cmd == "get":
-        print(cfg["mode"])
-        return 0
 
-    if args.cmd == "config":
-        print(json.dumps(cfg, indent=2, ensure_ascii=False))
-        return 0
+def unmatched_hint(mode_cfg, key, tags):
+    r = mode_cfg["routes"].get(key) or {}
+    tagset = [t.lower().strip().lstrip("#") for t in tags if t and t.strip()]
+    _, matched = pick_subfolder(r, tagset)
+    return not matched
 
-    if args.cmd == "route":
-        active_mode = args.mode if args.mode else cfg["mode"]
-        path = route_path(active_mode, args.type, args.name, cfg)
-        print(path)
-        return 0
 
-    if args.cmd == "set":
-        cfg["mode"] = args.mode
-        cfg["configured_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        save_config(cfg)
-        print(f"mode set: {args.mode}")
-        return 0
+# ── CLI ─────────────────────────────────────────────────────────────────────
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Route a new wiki note to its folder.")
+    ap.add_argument("--vault", help="vault root (default: $WIKI_VAULT or found from cwd)")
+    sub = ap.add_subparsers(dest="cmd")
+
+    sp = sub.add_parser("route", help="print the path for a new note")
+    sp.add_argument("key")
+    sp.add_argument("name")
+    sp.add_argument("--tags", default="", help="comma-separated tags")
+    sp.add_argument("--mode", default=None)
+
+    sk = sub.add_parser("keys", help="list routing keys")
+    sk.add_argument("--mode", default=None)
+
+    sf = sub.add_parser("folders", help="list the folders a new vault starts with")
+    sf.add_argument("--mode", default=None)
+    sub.add_parser("raw", help="print the raw source folder")
+    sub.add_parser("get", help="print the current mode")
+    sub.add_parser("config", help="print the effective config")
+    ss = sub.add_parser("set", help="write the mode to .vault-meta/mode.json")
+    ss.add_argument("mode")
+    sub.add_parser("id", help="mint a Zettelkasten ID")
+    sub.add_parser("templates", help="list per-mode template files")
+
+    args = ap.parse_args(argv)
+    if not args.cmd:
+        ap.print_usage(sys.stderr)
+        return 2
 
     if args.cmd == "id":
         print(mint_zettel_id())
         return 0
 
     if args.cmd == "templates":
-        templates_dir = VAULT_ROOT / "skills" / "wiki-mode" / "templates"
-        if not templates_dir.is_dir():
-            print(f"ERR: templates dir missing: {templates_dir}", file=sys.stderr)
+        tdir = PLUGIN_ROOT / "skills" / "wiki-mode" / "templates"
+        if not tdir.is_dir():
+            print("wiki-mode.py: templates folder missing: {}".format(tdir), file=sys.stderr)
             return 2
-        for f in sorted(templates_dir.rglob("*.md")):
-            print(str(f.relative_to(VAULT_ROOT)))
+        for f in sorted(tdir.rglob("*.md")):
+            print(f.relative_to(PLUGIN_ROOT).as_posix())
         return 0
 
-    return 2
+    vault = find_vault(args.vault)
+    cfg = load_config(vault)
+
+    mode = getattr(args, "mode", None) if args.cmd in ("route", "keys", "folders") else None
+    if args.cmd == "set":
+        mode = args.mode
+    if mode is not None and mode not in VALID_MODES:
+        print("wiki-mode.py: unknown mode {!r}. Modes: {}.".format(
+            mode, ", ".join(VALID_MODES)), file=sys.stderr)
+        return 3
+    mode = mode or cfg["mode"]
+
+    if args.cmd == "get":
+        print(cfg["mode"])
+        return 0
+    if args.cmd == "config":
+        print(json.dumps(cfg, indent=2, ensure_ascii=False))
+        return 0
+    if args.cmd == "raw":
+        print(raw_folder(vault, cfg))
+        return 0
+    if args.cmd == "set":
+        save_mode(vault, mode)
+        print("mode set: {}".format(mode))
+        return 0
+    if args.cmd == "folders":
+        for f in scaffold_folders(cfg["config"][mode]):
+            print(f)
+        return 0
+    if args.cmd == "keys":
+        for k in sorted(cfg["config"][mode]["routes"]):
+            print(k)
+        return 0
+
+    # route
+    mode_cfg = cfg["config"][mode]
+    tags = [t for t in args.tags.split(",") if t.strip()]
+    try:
+        print(route(mode_cfg, args.key, args.name, tags))
+    except UnknownKey:
+        print("wiki-mode.py: no routing key {!r} in {} mode.\n"
+              "Known keys: {}.\n"
+              "Decide where this kind of note belongs and add a route for it in "
+              ".vault-meta/mode.json; do not hardcode a folder around the refusal."
+              .format(args.key, mode, ", ".join(sorted(mode_cfg["routes"]))),
+              file=sys.stderr)
+        return 2
+    if unmatched_hint(mode_cfg, args.key, tags):
+        print("wiki-mode.py: no subfolder rule matched these tags; used the "
+              "route's fallback. Add a tag or a rule if it belongs elsewhere.",
+              file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":

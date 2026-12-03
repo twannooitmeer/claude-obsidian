@@ -5,8 +5,7 @@ status: active
 created: "{{date}}"
 deadline: ""
 outcome: ""
-tags:
-  - project
+tags: []
 related_areas: []
 ---
 

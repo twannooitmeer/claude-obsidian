@@ -1,6 +1,13 @@
 # Git Setup
 
-Initialize git in the vault to get full history and protect against bad writes.
+Git is optional. A vault without `.git` (in OneDrive, Dropbox or a plain folder) loses
+history, not function: every skill and hook works without it. Initialize git only when the
+user says yes; it adds full history, protection against bad writes and safe work from several
+sessions at once.
+
+Do not put a `.git` folder inside a OneDrive, Dropbox or iCloud folder: the sync client
+rewrites files under git and the repository corrupts. Keep a git vault outside synced folders
+and use a remote instead.
 
 ---
 

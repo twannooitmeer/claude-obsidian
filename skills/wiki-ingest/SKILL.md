@@ -15,53 +15,76 @@ Read the source. Write the wiki. Cross-reference everything. A single source typ
 
 Before mutating any vault file, consult `.vault-meta/transport.json` (auto-created by `bash scripts/detect-transport.sh`). Use the `preferred` transport per the fallback chain:
 
-- **cli** — `obsidian-cli write "$VAULT" "$NOTE" < content.md` (or `append`, `property:set`); see [`skills/wiki-cli/SKILL.md`](../wiki-cli/SKILL.md)
-- **mcp-obsidian** / **mcpvault** — `mcp__obsidian-vault__write_note` and friends; see [`skills/wiki/references/mcp-setup.md`](../wiki/references/mcp-setup.md)
-- **filesystem** — Claude's `Write`/`Edit` tools with absolute vault-rooted paths (final floor; always works)
+- **cli**: `obsidian-cli write "$VAULT" "$NOTE" < content.md` (or `append`, `property:set`); see [`skills/wiki-cli/SKILL.md`](../wiki-cli/SKILL.md)
+- **mcp-obsidian** / **mcpvault**: `mcp__obsidian-vault__write_note` and friends; see [`skills/wiki/references/mcp-setup.md`](../wiki/references/mcp-setup.md)
+- **filesystem**: Claude's `Write`/`Edit` tools with absolute vault-rooted paths (final floor; always works)
 
 Full decision tree: [`wiki/references/transport-fallback.md`](../../wiki/references/transport-fallback.md).
 
 ---
 
-## Mode awareness (v1.8+)
+## Where things go: raw folder and page paths
 
-Before creating any new wiki page, consult the vault's methodology mode via `python3 scripts/wiki-mode.py route <type> "<name>"`. The router returns the vault-relative path where the page should be filed.
+Two questions, both answered by `scripts/wiki-mode.py`, never by a path written in this skill:
 
 ```bash
-SRC_PATH=$(python3 scripts/wiki-mode.py route source "Karpathy 2025 LLM Wiki essay")
-# generic:      wiki/sources/Karpathy-2025-LLM-Wiki-essay.md
-# lyt:          wiki/notes/Karpathy-2025-LLM-Wiki-essay.md  (also update relevant MOC)
-# para:         wiki/resources/incoming/Karpathy-2025-LLM-Wiki-essay.md
-# zettelkasten: wiki/20260517123456-Karpathy-2025-LLM-Wiki-essay.md
+WM="${CLAUDE_PLUGIN_ROOT:-.}/scripts/wiki-mode.py"   # convention: skills/wiki, "Helper scripts"
+RAW=$(python3 "$WM" raw)          # raw/ in a new vault, .raw/ in one that already has it
 
-ENT_PATH=$(python3 scripts/wiki-mode.py route entity "Andrej Karpathy")
-CON_PATH=$(python3 scripts/wiki-mode.py route concept "Compounding Vault Pattern")
+SRC=$(python3 "$WM" route source  "An Essay on Note-Taking")
+ENT=$(python3 "$WM" route entity  "Ada Example"   --tags person,domain/example)
+CON=$(python3 "$WM" route concept "Write-Ahead Logging" --tags domain/databases)
+# para (default): wiki/3. Resources/sources/An-Essay-on-Note-Taking.md
+#                 wiki/3. Resources/people/Ada Example.md
+#                 wiki/3. Resources/concepts/Write-Ahead Logging.md
 ```
 
-If `.vault-meta/mode.json` is absent, the router returns mode=generic paths (identical to v1.7 behavior). No special-casing needed in this skill.
+Decide the page's tags **before** routing: subfolder rules in `.vault-meta/mode.json` read
+them. If the router exits 2 the key is unknown in this vault: stop and decide where that kind
+of page belongs (a route in `mode.json`), do not invent a folder. If it warns that no
+subfolder rule matched, read the answer and check the tags before writing.
 
 Mode-specific follow-up:
-- **LYT**: after filing the atomic note, update the relevant MOC (`wiki/mocs/<topic>-moc.md`) to link the new note. If no MOC exists for the topic, create one using `skills/wiki-mode/templates/lyt/moc-template.md`.
-- **Zettelkasten**: filename already includes the timestamp ID. Populate the `id:` frontmatter field to match.
-- **PARA**: new ingests land in `wiki/resources/incoming/` by default. Do NOT auto-guess the topic; leave in incoming/ for user review.
+- **PARA** (default): a page's `type:` decides its folder. A source summary is a `source`, a
+  person or tool an `entity`, an idea a `concept`, a how-to a `resource`. Ingest does not
+  create `project` notes; it links to existing ones.
+- **LYT**: after filing the atomic note, update the relevant MOC (`python3 "$WM" route moc
+  "<Topic> MOC"`) to link the new note. If none exists, create one from
+  `skills/wiki-mode/templates/lyt/moc-template.md`.
+- **Zettelkasten**: the filename already includes the timestamp ID. Set the `id:`
+  frontmatter field to match.
+
+## Tags
+
+Tags say what a page is *about*, never what it *is*:
+
+- Namespaced: `domain/<topic>`, `domain/<topic>/<subtopic>`, `project/<name>`. A bare word
+  is not a tag.
+- Never repeat `type:`. A `type: concept` page carries no `concept` tag; a source carries
+  no `source` tag.
+- Reuse tags that already exist in the vault (`grep -rh "^  - domain/" wiki | sort | uniq -c`
+  or the vault's tag list). Do not invent a new namespace during ingest; propose it to the
+  user instead.
+- `sources:` and `related:` hold wikilinks and URLs; `tags:` holds only tags.
 
 ## Concurrency (v1.7+)
 
-**Multi-writer is safe in v1.7.** The latent corruption bug from v1.6 — where two parallel sub-agents writing to the same page could silently trample each other — is closed by per-file advisory locking. Every wiki page write MUST be preceded by `wiki-lock acquire <path>`.
+**Multi-writer is safe in v1.7.** The latent corruption bug from v1.6 (where two parallel sub-agents writing to the same page could silently trample each other) is closed by per-file advisory locking. Every wiki page write MUST be preceded by `wiki-lock acquire <path>`.
 
 ```bash
-# Acquire — blocks (returns 75 EX_TEMPFAIL) if another writer holds the lock
-if bash scripts/wiki-lock.sh acquire wiki/concepts/Foo.md; then
+# Acquire; blocks (returns 75 EX_TEMPFAIL) if another writer holds the lock
+PAGE=$(python3 "$WM" route concept "Example Concept")
+if bash scripts/wiki-lock.sh acquire "$PAGE"; then
   # ... do the write via the §Transport-selected method ...
-  bash scripts/wiki-lock.sh release wiki/concepts/Foo.md
+  bash scripts/wiki-lock.sh release "$PAGE"
 else
   # rc=75: another writer is in flight. Retry once after 2s; if still held,
   # log to wiki/log.md and skip this page rather than overwrite.
   sleep 2
-  bash scripts/wiki-lock.sh acquire wiki/concepts/Foo.md && {
+  bash scripts/wiki-lock.sh acquire "$PAGE" && {
     # write …
-    bash scripts/wiki-lock.sh release wiki/concepts/Foo.md
-  } || echo "skipped wiki/concepts/Foo.md (locked); logged to wiki/log.md"
+    bash scripts/wiki-lock.sh release "$PAGE"
+  } || echo "skipped $PAGE (locked); logged to wiki/log.md"
 fi
 ```
 
@@ -71,29 +94,51 @@ Properties:
 - **Cross-process release.** Release is `rm -f` (no PID match required). Skill authors are trusted to release locks they acquire; cross-skill release is allowed by design (a janitor running `wiki-lock clear-stale --max-age 0` is the canonical recovery path).
 - **The PostToolUse hook now defers `git add` if any locks are currently held**, so the auto-commit doesn't fire mid-ingest and produce torn commits. See `hooks/hooks.json`.
 
-`wiki-lock` is unconditional in v1.7+ — there is no feature gate, no fallback. Skills that don't acquire locks are racing against any other writer. The script is in core, not opt-in.
+`wiki-lock` is unconditional in v1.7+; there is no feature gate, no fallback. Skills that don't acquire locks are racing against any other writer. The script is in core, not opt-in.
 
-Sub-agent rule from v1.6 — *"Sub-agents MUST NOT call `scripts/allocate-address.sh`"* — is preserved (orchestrator still backfills addresses to keep the counter monotonic). The NEW rule is: *sub-agents MAY now write pages, but MUST acquire locks first.* See `agents/wiki-ingest.md`.
+Sub-agent rule from v1.6 (*"Sub-agents MUST NOT call `scripts/allocate-address.sh`"*) is preserved (orchestrator still backfills addresses to keep the counter monotonic). The NEW rule is: *sub-agents MAY now write pages, but MUST acquire locks first.* See `agents/wiki-ingest.md`.
 
 ---
 
 ## Delta Tracking
 
-Before ingesting any file, check `.raw/.manifest.json` to avoid re-processing unchanged sources.
+Ingest status lives **in the raw file's own frontmatter**, because it travels with the file
+and survives a rename. `$RAW/.manifest.json` is kept as well for hashes and addresses, but
+when the two disagree, trust the frontmatter. A binary source (a PDF, an image) cannot carry
+frontmatter and stays manifest-only.
 
-```bash
-# Check if manifest exists
-[ -f .raw/.manifest.json ] && echo "exists" || echo "no manifest yet"
+After a Markdown source is ingested, stamp its frontmatter (add the block if it has none,
+merge the keys if it has one):
+
+```yaml
+---
+ingested: true
+ingested_at: 2026-04-08
+wiki_pages:
+  - "wiki/3. Resources/sources/An-Essay-on-Note-Taking.md"
+---
 ```
 
-**Manifest format** (create if missing):
+A file deliberately not turned into pages (dead link, paywall, duplicate) gets:
+
+```yaml
+---
+ingested: false
+last_checked: 2026-04-08
+skip_reason: "duplicate of an already-ingested source"
+---
+```
+
+This is the one change ingest makes to a raw file: metadata about the file, never its body.
+
+**Manifest format** (`$RAW/.manifest.json`, create if missing):
 ```json
 {
   "sources": {
-    ".raw/articles/article-slug-2026-04-08.md": {
+    "raw/articles/article-slug-2026-04-08.md": {
       "hash": "abc123",
       "ingested_at": "2026-04-08",
-      "pages_created": ["wiki/sources/article-slug.md", "wiki/entities/Person.md"],
+      "pages_created": ["wiki/3. Resources/sources/article-slug.md"],
       "pages_updated": ["wiki/index.md"]
     }
   }
@@ -101,18 +146,16 @@ Before ingesting any file, check `.raw/.manifest.json` to avoid re-processing un
 ```
 
 **Before ingesting a file:**
-1. Compute a hash: `md5sum [file] | cut -d' ' -f1` (or `sha256sum` on Linux).
-2. Check if the path exists in `.manifest.json` with the same hash.
-3. If hash matches, skip. Report: "Already ingested (unchanged). Use `force` to re-ingest."
-4. If missing or hash differs, proceed with ingest.
+1. Read its frontmatter. `ingested: true` (or `ingested: false` with a `skip_reason`) means
+   it is done; skip it unless the user says "force" or "re-ingest".
+2. For a file without frontmatter, compute a hash (`python3 -c "import hashlib,sys;
+   print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" FILE`, the same on
+   every platform) and compare with the manifest. A match means unchanged: skip and say
+   "Already ingested (unchanged). Use `force` to re-ingest."
 
-**After ingesting a file:**
-1. Record `{hash, ingested_at, pages_created, pages_updated}` in `.manifest.json`.
-2. Write the updated manifest back.
-
-Skip delta checking if the user says "force ingest" or "re-ingest".
-
----
+**After ingesting a file:** stamp the frontmatter as above, then record
+`{hash, ingested_at, pages_created, pages_updated}` in the manifest. Hash the file before
+stamping it, so the recorded hash is of the source as received.
 
 ## URL Ingestion
 
@@ -120,17 +163,18 @@ Trigger: user passes a URL starting with `https://`.
 
 Steps:
 
+0. **Check the URL** against the safety contract in `skills/defuddle/SKILL.md` (https only; no credentials, fragments, private hosts, non-public IPs or sensitive query parameters; a redirect to another host needs approval). Refuse and ask for a clean public URL otherwise.
 1. **Fetch** the page using WebFetch.
-2. **Clean** (optional): if `defuddle` is available (`which defuddle 2>/dev/null`), run `defuddle [url]` to strip ads, nav, and clutter. Typically saves 40-60% tokens. Fall back to raw WebFetch output if not installed.
+2. **Clean** (optional): if `defuddle` is available (`command -v defuddle`), run `defuddle parse "$URL" --markdown` with the URL in a single-quoted variable, never pasted into the command, to strip ads, nav, and clutter. Fall back to raw WebFetch output if not installed, and say so.
 3. **Derive slug** from the URL path (last segment, lowercased, spaces→hyphens, strip query strings).
-4. **Save** to `.raw/articles/[slug]-[YYYY-MM-DD].md` with a frontmatter header:
+4. **Save** to `$RAW/articles/[slug]-[YYYY-MM-DD].md` with a frontmatter header:
    ```markdown
    ---
    source_url: [url]
    fetched: [YYYY-MM-DD]
    ---
    ```
-5. Proceed with **Single Source Ingest** starting at step 2 (file is now in `.raw/`).
+5. Proceed with **Single Source Ingest** starting at step 2 (the file is now in the raw folder).
 
 ---
 
@@ -142,7 +186,7 @@ Steps:
 
 1. **Read** the image file using the Read tool. Claude can process images natively.
 2. **Describe** the image contents: extract all text (OCR), identify key concepts, entities, diagrams, and data visible in the image.
-3. **Save** the description to `.raw/images/[slug]-[YYYY-MM-DD].md`:
+3. **Save** the description to `$RAW/images/[slug]-[YYYY-MM-DD].md`:
    ```markdown
    ---
    source_type: image
@@ -162,31 +206,31 @@ Use cases: whiteboard photos, screenshots, diagrams, infographics, document scan
 
 ## Single Source Ingest
 
-Trigger: user drops a file into `.raw/` or pastes content.
+Trigger: user drops a file into the raw folder or pastes content.
 
 Steps:
 
 1. **Read** the source completely. Do not skim.
 2. **Discuss** key takeaways with the user. Ask: "What should I emphasize? How granular?" Skip this if the user says "just ingest it."
-3. **Create** source summary in `wiki/sources/`. Use the source frontmatter schema from `references/frontmatter.md`. Assign an address per the **Address Assignment** section below.
-4. **Create or update** entity pages for every person, org, product, and repo mentioned. One page per entity. Assign addresses to new entity pages.
-5. **Create or update** concept pages for significant ideas and frameworks. Assign addresses to new concept pages.
-6. **Update** relevant domain page(s) and their `_index.md` sub-indexes.
-7. **Update** `wiki/overview.md` if the big picture changed.
-8. **Update** `wiki/index.md`. Add entries for all new pages.
-9. **Update** `wiki/hot.md` with this ingest's context.
-10. **Append** to `wiki/log.md` (new entries at the TOP):
+3. **Create** the source summary at `python3 "$WM" route source "<Source Title>" --tags ...`, from `_templates/source.md`. List the raw file in its `sources:` (as a path or URL) so the summary leads back to the original. Assign an address per the **Address Assignment** section below.
+4. **Create or update** entity pages for every person, organisation, product and tool that matters, each at `python3 "$WM" route entity "<Name>" --tags ...`. One page per entity. Assign addresses to new entity pages.
+5. **Create or update** concept pages for significant ideas and frameworks (`route concept`), and resource pages for procedures and how-tos (`route resource`). Assign addresses to new pages.
+6. **Cite the source from every page built from it.** Each page created or updated in steps 4 and 5 gets `"[[<Source Title>]]"` in its `sources:` and a line under its `## Sources` heading. The summary links out to those pages too, so the wiring runs both ways. A source summary that nothing links to is an orphan.
+7. **Update** the relevant area or project notes, if the source bears on them (link, do not copy).
+8. **Update** `wiki/overview.md` if the big picture changed.
+9. **Update** `wiki/index.md`. Add entries for all new pages.
+10. **Update** `wiki/hot.md` with this ingest's context.
+11. **Stamp** the raw file's frontmatter (`ingested: true`, `ingested_at`, `wiki_pages`) and update the manifest (see **Delta Tracking**).
+12. **Append** to `wiki/log.md` (new entries at the TOP):
     ```markdown
     ## [YYYY-MM-DD] ingest | Source Title
-    - Source: `.raw/articles/filename.md`
+    - Source: `raw/articles/filename.md`
     - Summary: [[Source Title]]
     - Pages created: [[Page 1]], [[Page 2]]
     - Pages updated: [[Page 3]], [[Page 4]]
     - Key insight: One sentence on what is new.
     ```
-11. **Check for contradictions.** If new info conflicts with existing pages, add `> [!contradiction]` callouts on both pages.
-
----
+13. **Check for contradictions.** If new info conflicts with existing pages, add `> [!contradiction]` callouts on both pages.
 
 ## Batch Ingest
 
@@ -194,8 +238,8 @@ Trigger: user drops multiple files or says "ingest all of these."
 
 Steps:
 
-1. List all files to process. Confirm with user before starting.
-2. Process each source following the single ingest flow. Defer cross-referencing between sources until step 3.
+1. List all files to process, reading each file's frontmatter (not only the manifest) to see what is actually new. Confirm with user before starting.
+2. Process each source following the single ingest flow, including step 6 (every page cites its source) and step 11 (stamp the raw file). Defer cross-referencing between sources until step 3.
 3. After all sources: do a cross-reference pass. Look for connections between the newly ingested sources.
 4. Update index, hot cache, and log once at the end (not per-source).
 5. Report: "Processed N sources. Created X pages, updated Y pages. Here are the key connections I found."
@@ -243,7 +287,9 @@ Do not silently overwrite old claims. Flag and let the user decide.
 
 ## What Not to Do
 
-- **Source files under `.raw/` are immutable.** Do not modify the files that users drop there (articles, transcripts, images). The `.raw/.manifest.json` delta tracker and its `address_map` (DragonScale Mechanism 2) are the only files under `.raw/` that `wiki-ingest` itself maintains. Treat every other file under `.raw/` as read-only source content.
+- **Source files in the raw folder are immutable.** Do not modify the content of the files that users drop there (articles, transcripts, images). Ingest changes only (a) the ingest-tracking keys in a Markdown source's frontmatter and (b) the `.manifest.json` delta tracker with its `address_map` (DragonScale Mechanism 2). Everything else in the raw folder is read-only source content.
+- Do not hardcode a page path. Every new page's path comes from `wiki-mode.py route`.
+- Do not invent a tag or a tag namespace, and never tag a page with its own type.
 - Do not create duplicate pages. Always check the index and search before creating.
 - Do not skip the log entry. Every ingest must be recorded.
 - Do not skip the hot cache update. It is what keeps future sessions fast.
@@ -289,28 +335,28 @@ ADDR=$(./scripts/allocate-address.sh)
 # ADDR is now e.g. "c-000042"; counter is already incremented
 ```
 
-**CRITICAL**: never use the Write or Edit tool on `.vault-meta/address-counter.txt`. That would fire the PostToolUse hook, which runs `git add wiki/ .raw/` and can accidentally commit unrelated pending wiki changes under a generic message. Counter mutation is **only** permitted through the helper script (Bash tool).
+**CRITICAL**: never use the Write or Edit tool on `.vault-meta/address-counter.txt`. That would fire the PostToolUse hook, which stages `wiki/` and the raw folder and can accidentally commit unrelated pending wiki changes under a generic message. Counter mutation is **only** permitted through the helper script (Bash tool).
 
 ### Helper modes
 
-- `./scripts/allocate-address.sh` — atomically reserves and returns the next address.
-- `./scripts/allocate-address.sh --peek` — prints the next value without reserving (safe, read-only).
-- `./scripts/allocate-address.sh --rebuild` — recomputes the counter from the highest observed `c-NNNNNN` in existing frontmatter. Never resets to 1 silently if pages already have addresses. Run this if the counter file is suspected corrupt.
+- `./scripts/allocate-address.sh`: atomically reserves and returns the next address.
+- `./scripts/allocate-address.sh --peek`: prints the next value without reserving (safe, read-only).
+- `./scripts/allocate-address.sh --rebuild`: recomputes the counter from the highest observed `c-NNNNNN` in existing frontmatter. Never resets to 1 silently if pages already have addresses. Run this if the counter file is suspected corrupt.
 
 ### Assignment procedure (per new page)
 
 1. Before writing a new non-meta page, call `./scripts/allocate-address.sh` and capture the output.
 2. Include `address: c-XXXXXX` in the page's frontmatter.
-3. Record the path-to-address mapping in `.raw/.manifest.json` under a new top-level key `address_map` (see schema below).
+3. Record the path-to-address mapping in `$RAW/.manifest.json` under a new top-level key `address_map` (see schema below).
 
-### `address_map` in `.raw/.manifest.json`
+### `address_map` in `$RAW/.manifest.json`
 
 ```json
 {
   "sources": { ... },
   "address_map": {
-    "wiki/concepts/Example.md": "c-000042",
-    "wiki/entities/Another.md": "c-000043"
+    "wiki/3. Resources/concepts/Example.md": "c-000042",
+    "wiki/3. Resources/people/Another.md": "c-000043"
   }
 }
 ```
@@ -351,11 +397,11 @@ When working on this skill, apply the 10-principle loop. See [`skills/think/SKIL
 |---|-----------|-------------------|
 | 1 | OBSERVE (ext) | Read the source file completely before extracting anything. No shortcuts on long sources. |
 | 2 | OBSERVE (int) | Am I biased toward the source's framing? Where do my disagreements live? Note them as contradiction callouts. |
-| 3 | LISTEN | The user's source-selection intent — what made THIS source worth ingesting, and what is the user hoping to extract? |
+| 3 | LISTEN | The user's source-selection intent; what made THIS source worth ingesting, and what is the user hoping to extract? |
 | 4 | THINK | Which entities deserve pages? Which concepts? What cross-references? What contradictions with existing pages? |
 | 5 | CONNECT (lat) | This source's claims vs other sources already in the wiki. Contradictions are the highest-signal finding. |
-| 6 | CONNECT (sys) | `wiki-mode.py route` for paths + `wiki-lock.sh` for safety + index/log/hot for consumer visibility. |
-| 7 | FEEL | A page that compounds — useful in 6 months, not just today. Skip filler; favor synthesis over transcription. |
+| 6 | CONNECT (sys) | `wiki-mode.py route` for paths + `wiki-lock.sh` for safety + source citations both ways + index/log/hot for consumer visibility. |
+| 7 | FEEL | A page that compounds; useful in 6 months, not just today. Skip filler; favor synthesis over transcription. |
 | 8 | ACCEPT | Not every claim is wiki-worthy. Editorial judgment is part of ingest, not a bug to remove. |
 | 9 | CREATE | Source + entity + concept pages with full frontmatter; cross-references; contradiction callouts where needed. |
 | 10 | GROW | Contradictions found mid-ingest are the most valuable wiki signal. File them as questions for follow-up, not silently. |

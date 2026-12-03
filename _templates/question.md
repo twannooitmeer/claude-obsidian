@@ -5,8 +5,7 @@ question: ""
 answer_quality: draft
 created: <% tp.date.now("YYYY-MM-DD") %>
 updated: <% tp.date.now("YYYY-MM-DD") %>
-tags:
-  - question
+tags: []
 status: developing
 related: []
 sources: []
@@ -24,7 +23,7 @@ sources: []
 
 ## Confidence
 
-[draft | solid | definitive] — [why]
+[draft | solid | definitive]: [why]
 
 ## Related Questions
 

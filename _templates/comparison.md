@@ -10,8 +10,7 @@ dimensions:
 verdict: "Replace with one-line conclusion."
 created: <% tp.date.now("YYYY-MM-DD") %>
 updated: <% tp.date.now("YYYY-MM-DD") %>
-tags:
-  - comparison
+tags: []
 status: seed
 related: []
 sources: []
@@ -32,7 +31,7 @@ Replace with: why these two things are being compared and what question this ans
 
 ## Verdict
 
-Replace with: one clear conclusion — which is better for what use case.
+Replace with: one clear conclusion: which is better for what use case.
 
 ## Sources
 

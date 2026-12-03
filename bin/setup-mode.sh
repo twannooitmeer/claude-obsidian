@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# setup-mode.sh — interactive methodology mode selector (v1.8+).
+# setup-mode.sh: interactive methodology mode selector (v1.8+).
 #
 # Sets the vault's .vault-meta/mode.json and optionally seeds template
-# folders for the chosen mode. Idempotent — safe to re-run to switch modes.
+# folders for the chosen mode. Idempotent; safe to re-run to switch modes.
 # Existing files are NOT auto-migrated; the new mode only affects future
 # filing operations.
 #
@@ -14,20 +14,22 @@
 #
 # Flags:
 #   --mode MODE     Skip the interactive prompt; pick MODE directly.
-#                   Valid: generic | lyt | para | zettelkasten
+#                   Valid: para (default) | generic | lyt | zettelkasten
 #   --no-seed       Skip the optional folder-seeding step
 #   --check         Print current mode + diagnostics; write nothing
 #
 # Exit codes:
-#   0 — success
-#   2 — usage error
-#   3 — invalid mode string
+#   0: success
+#   2: usage error
+#   3: invalid mode string
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VAULT="$(dirname "$SCRIPT_DIR")"
-WM="$VAULT/scripts/wiki-mode.py"
+WM="$(dirname "$SCRIPT_DIR")/scripts/wiki-mode.py"
+# The vault is $WIKI_VAULT, else the current directory. The plugin may live
+# elsewhere (installed) or inside the vault (vendored).
+VAULT="${WIKI_VAULT:-$(pwd)}"
 
 REQUESTED_MODE=""
 NO_SEED=false
@@ -54,18 +56,18 @@ say "Vault: $VAULT"
 say ""
 
 # ── Sanity check ────────────────────────────────────────────────────────────
-if [ ! -x "$WM" ]; then
-  warn "scripts/wiki-mode.py not found or not executable: $WM"
+if [ ! -f "$WM" ]; then
+  warn "scripts/wiki-mode.py not found: $WM"
   exit 3
 fi
 
 # ── Diagnostics ─────────────────────────────────────────────────────────────
-CURRENT=$(python3 "$WM" get 2>/dev/null || echo "generic")
+CURRENT=$(python3 "$WM" --vault "$VAULT" get 2>/dev/null || echo "para")
 say "Current mode: $CURRENT"
 
 if $CHECK_ONLY; then
   say ""
-  python3 "$WM" config
+  python3 "$WM" --vault "$VAULT" config
   exit 0
 fi
 
@@ -73,29 +75,29 @@ fi
 if [ -z "$REQUESTED_MODE" ]; then
   say ""
   say "Pick a methodology mode for this vault:"
-  say "  1) generic       — v1.7 default; wiki/sources/, entities/, concepts/"
-  say "  2) lyt           — Linking Your Thinking (MOCs + atomic notes flat under wiki/notes/)"
-  say "  3) para          — Projects / Areas / Resources / Archives"
-  say "  4) zettelkasten  — timestamped IDs, flat under wiki/, dense linking"
+  say "  1) para          (default) 1. Projects / 2. Areas / 3. Resources / 4. Archives"
+  say "  2) generic       wiki/sources/, entities/, concepts/ (the v1.7 layout)"
+  say "  3) lyt           Linking Your Thinking: MOCs plus atomic notes in wiki/notes/"
+  say "  4) zettelkasten  timestamped IDs, flat under wiki/, dense linking"
   say ""
   printf "Pick [1-4, default 1]: "
   read -r choice || choice="1"
   case "${choice:-1}" in
-    1|generic)       REQUESTED_MODE="generic" ;;
-    2|lyt)           REQUESTED_MODE="lyt" ;;
-    3|para)          REQUESTED_MODE="para" ;;
+    1|para)          REQUESTED_MODE="para" ;;
+    2|generic)       REQUESTED_MODE="generic" ;;
+    3|lyt)           REQUESTED_MODE="lyt" ;;
     4|zettelkasten)  REQUESTED_MODE="zettelkasten" ;;
     *) warn "invalid choice: $choice"; exit 3 ;;
   esac
 fi
 
 case "$REQUESTED_MODE" in
-  generic|lyt|para|zettelkasten) ;;
-  *) warn "invalid mode: $REQUESTED_MODE (valid: generic|lyt|para|zettelkasten)"; exit 3 ;;
+  para|generic|lyt|zettelkasten) ;;
+  *) warn "invalid mode: $REQUESTED_MODE (valid: para|generic|lyt|zettelkasten)"; exit 3 ;;
 esac
 
 # ── Write the mode ──────────────────────────────────────────────────────────
-python3 "$WM" set "$REQUESTED_MODE"
+python3 "$WM" --vault "$VAULT" set "$REQUESTED_MODE"
 
 # ── Seed template folders (optional) ────────────────────────────────────────
 if ! $NO_SEED; then
@@ -108,26 +110,11 @@ if ! $NO_SEED; then
   fi
   case "${seed:-n}" in
     [yY]|[yY][eE][sS])
-      case "$REQUESTED_MODE" in
-        lyt)
-          mkdir -p "$VAULT/wiki/mocs" "$VAULT/wiki/notes"
-          say "✓ Created wiki/mocs/ and wiki/notes/"
-          ;;
-        para)
-          mkdir -p "$VAULT/wiki/projects/inbox" "$VAULT/wiki/areas" \
-                   "$VAULT/wiki/resources/incoming" "$VAULT/wiki/resources/people" \
-                   "$VAULT/wiki/resources/concepts" "$VAULT/wiki/archives"
-          say "✓ Created PARA folder structure: projects/{inbox}/, areas/, resources/{incoming,people,concepts}/, archives/"
-          ;;
-        zettelkasten)
-          say "✓ Zettelkasten uses no subfolders; all notes file flat under wiki/"
-          ;;
-        generic)
-          mkdir -p "$VAULT/wiki/sources" "$VAULT/wiki/entities" \
-                   "$VAULT/wiki/concepts" "$VAULT/wiki/sessions"
-          say "✓ Created generic folders: sources/, entities/, concepts/, sessions/"
-          ;;
-      esac
+      # Folder list comes from the mode's config, so a customised mode.json
+      # seeds its own folders.
+      python3 "$WM" --vault "$VAULT" folders --mode "$REQUESTED_MODE" | while IFS= read -r d; do
+        [ -n "$d" ] && mkdir -p "$VAULT/$d" && say "  created $d/"
+      done
       ;;
     *) say "(skipped folder seeding)" ;;
   esac

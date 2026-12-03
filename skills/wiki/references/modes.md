@@ -1,6 +1,29 @@
 # Wiki Modes
 
-Six modes cover the most common use cases. Pick the one that fits, or combine them.
+**PARA is the default** (`wiki/1. Projects`, `2. Areas`, `3. Resources`, `4. Archives`; see
+`skills/wiki-mode/SKILL.md`). Offer it first. The four methodology modes (PARA, Generic, LYT,
+Zettelkasten) decide how notes are routed; the six vault types below are presets for a
+special-purpose vault, offered when the user's description clearly fits one.
+
+A preset is applied as routes in `.vault-meta/mode.json`, so the router files its notes and
+nothing hardcodes a folder. For example, Mode E on top of the generic mode:
+
+```json
+{
+  "mode": "generic",
+  "config": {"generic": {"routes": {
+    "paper":  {"folder": "{wiki}/papers"},
+    "thesis": {"folder": "{wiki}/theses"},
+    "gap":    {"folder": "{wiki}/gaps"}
+  }}}
+}
+```
+
+Then `wiki-mode.py route paper "A Study of Example Systems"` answers `wiki/papers/...`, and
+`wiki-mode.py folders` lists the folders to create. The raw folder is `raw/` in every preset
+(`.raw/` is still recognised in a vault that has it).
+
+Tags in every preset are namespaced (`domain/...`, `topic/...`) and never repeat `type:`.
 
 ---
 
@@ -10,7 +33,7 @@ Use when: "build a sitemap wiki for my website", "map content gaps", "SEO audit 
 
 ```
 vault/
-├── .raw/              # crawl exports, analytics, scraped pages, GSC data
+├── raw/               # crawl exports, analytics, scraped pages, GSC data
 ├── wiki/
 │   ├── pages/         # one note per URL: status, meta, content summary
 │   ├── structure/     # site architecture, nav hierarchy, internal link map
@@ -39,7 +62,7 @@ canonical: ""
 internal_links_in: 0
 internal_links_out: 0
 last_crawled: YYYY-MM-DD
-tags: [page]
+tags: [domain/example]
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
 ---
@@ -55,7 +78,7 @@ Use when: "map my codebase", "architecture wiki for my repo", "understand this p
 
 ```
 vault/
-├── .raw/              # README, git log exports, code dumps, issue exports
+├── raw/               # README, git log exports, code dumps, issue exports
 ├── wiki/
 │   ├── modules/       # one note per major module / package / service
 │   ├── components/    # reusable UI or functional components
@@ -81,7 +104,7 @@ last_updated: YYYY-MM-DD
 linked_issues: []
 depends_on: []
 used_by: []
-tags: [module]
+tags: [domain/example]
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
 ---
@@ -97,7 +120,7 @@ Use when: "project wiki", "competitive intelligence", "team knowledge base", "me
 
 ```
 vault/
-├── .raw/              # meeting transcripts, Slack exports, docs, emails
+├── raw/               # meeting transcripts, Slack exports, docs, emails
 ├── wiki/
 │   ├── stakeholders/  # people, companies, decision-makers
 │   ├── decisions/     # key decisions with rationale and date
@@ -120,7 +143,7 @@ date: YYYY-MM-DD
 owner: ""
 due_date: ""
 context: ""
-tags: [decision]
+tags: [domain/example]
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
 ---
@@ -136,7 +159,7 @@ Use when: "personal second brain", "track my goals", "journal synthesis", "life 
 
 ```
 vault/
-├── .raw/              # journal entries, articles, podcast notes, voice transcripts
+├── raw/               # journal entries, articles, podcast notes, voice transcripts
 ├── wiki/
 │   ├── goals/         # personal and professional goals with progress tracking
 │   ├── learning/      # concepts being mastered, skill development
@@ -159,7 +182,7 @@ area: career           # health | career | finance | creative | relationships | 
 priority: 1
 target_date: YYYY-MM-DD
 progress: 0            # 0-100 percent
-tags: [goal]
+tags: [domain/example]
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
 ---
@@ -177,7 +200,7 @@ Use when: "research wiki on [topic]", "track papers I'm reading", "build a thesi
 
 ```
 vault/
-├── .raw/              # PDFs, web clips, data files, raw notes
+├── raw/               # PDFs, web clips, data files, raw notes
 ├── wiki/
 │   ├── papers/        # paper summaries with key claims and methodology
 │   ├── concepts/      # extracted concepts, models, frameworks
@@ -202,7 +225,7 @@ key_claim: ""
 methodology: ""
 contradicts: []
 supports: []
-tags: [paper]
+tags: [domain/example]
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
 ---
@@ -218,7 +241,7 @@ Use when: "companion wiki for a book", "course notes wiki", "as I read [title]"
 
 ```
 vault/
-├── .raw/              # chapter notes, highlights, exercises
+├── raw/               # chapter notes, highlights, exercises
 ├── wiki/
 │   ├── characters/    # characters, personas, agents, experts (adapt to content)
 │   ├── themes/        # major themes with supporting evidence
@@ -238,7 +261,7 @@ type: concept          # concept | character | theme | chapter | synthesis
 status: developing     # stub | developing | mature
 source_chapters: []
 first_appearance: ""
-tags: [concept]
+tags: [domain/example]
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
 ---
