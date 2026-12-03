@@ -1,6 +1,6 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "twannooitmeer-obsidian-wiki",
+  "name": "twannooitmeer",
   "owner": {
     "name": "Twan Nooitmeer",
     "url": "https://github.com/twannooitmeer"
@@ -11,7 +11,7 @@
   },
   "plugins": [
     {
-      "name": "obsidian-wiki",
+      "name": "obsidian-claude-wiki",
       "source": "./",
       "description": "Obsidian + Claude Code wiki vault skills (Karpathy's LLM Wiki pattern), lite line: Markdown skills plus small stdlib helpers. Runs on native Windows, macOS, Linux and cloud sessions with no WSL, no pip install, no model and no index. Maintained fork of AgriciDaniel/claude-obsidian v1.9.2.",
       "version": "1.10.0-dev",

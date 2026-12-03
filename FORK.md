@@ -39,19 +39,24 @@ This line keeps the earlier shape and builds on it.
 
 ## Plugin name
 
-The plugin is named `obsidian-wiki`. Claude Code's `claude plugin validate` refuses a third-party
-plugin whose name starts with `claude-`, which is why the Tacstone starter pack already installs
-upstream under that name. The repository keeps the name `claude-obsidian`.
+The plugin is named `obsidian-claude-wiki`. Claude Code's `claude plugin validate` refuses a
+third-party plugin whose name starts with `claude-`. The repository keeps the name
+`claude-obsidian`.
 
 ## Taking changes from upstream
 
-Upstream v2 and v3 skill text assumes the core, so it is never merged wholesale. A fix that
-stands by itself (the defuddle URL safety contract of v2.0 is the example) is ported by hand and
-noted in `CHANGELOG.md` with the upstream commit.
+This line is going somewhere else than upstream: a plugin that runs in any place where you can
+reach your vault. Upstream is checked from time to time for functionality worth adopting. Its v2
+and v3 skill text assumes the core, so it is never merged wholesale; a change that stands by
+itself (the defuddle URL safety contract of v2.0 is the example) is ported by hand and noted in
+`CHANGELOG.md` with the upstream commit. Upstream's other vault modes (LYT, Zettelkasten,
+Generic, vault types A to F) stay; PARA becomes the default.
 
 ## State of this branch
 
-v1.9.2 with the hybrid retrieval pipeline removed and the manifests renamed. Nothing else is
-ported yet. Known at this point, on macOS: `make test` fails in the lock, address and tiling
-tests because the v1.9.2 helpers call `flock`, and `boundary-score.py` needs Python 3.10. Those
-are the first things the port replaces. See `ROADMAP.md`.
+v1.9.2 with the hybrid retrieval pipeline, the bundled Obsidian community plugins, upstream's
+demo vault, its audits and the per-tool rule files removed; auto-commit made opt-in; the
+manifests renamed. The vault's own tools are not ported yet. Known at this point, on macOS:
+`make test` fails in the lock, address and tiling tests because the v1.9.2 helpers call `flock`,
+and `boundary-score.py` needs Python 3.10. Those are the first things the port replaces. See
+`ROADMAP.md`.

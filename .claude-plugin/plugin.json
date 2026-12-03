@@ -1,5 +1,5 @@
 {
-  "name": "obsidian-wiki",
+  "name": "obsidian-claude-wiki",
   "version": "1.10.0-dev",
   "description": "Obsidian + Claude Code wiki vault skills (Karpathy's LLM Wiki pattern), lite line: Markdown skills plus small stdlib helpers. Runs on native Windows, macOS, Linux and cloud sessions with no WSL, no pip install, no model and no index. Maintained fork of AgriciDaniel/claude-obsidian v1.9.2.",
   "author": {
