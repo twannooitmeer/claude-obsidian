@@ -110,7 +110,7 @@ Decided 2026-12-03.
 
 ## Next (open)
 
-1.11.0 closed the nine gaps the first adopting vault reported; `CHANGELOG.md` lists them.
+1.11.0 closed the nine gaps the first adopting vault reported, and 1.12.0 made its remaining private copies unnecessary (one shared copy, with a drift check); `CHANGELOG.md` lists both.
 
 - Run the PowerShell scripts (`bin/check.ps1`, `bin/new-vault.ps1`, `bin/setup-device.ps1`) on real Windows.
 - Open the `.base` files (the dashboards and the Open Tasks base) in Obsidian.
