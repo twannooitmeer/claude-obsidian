@@ -26,6 +26,7 @@ Config shape (every name below is an invented example):
           "description": "Work device: personal notes stay out.",
           "hide_tags": ["domain/personal", "domain/finance/personal"],
           "hide_folders": ["wiki/people/", "wiki/health/"],
+          "hide_paths": ["Journal/"],
           "hide_hot_sections": ["Personal Threads"]
         }
       }
@@ -33,7 +34,10 @@ Config shape (every name below is an invented example):
 
 `hide_tags` matches a tag and everything below it (`domain/personal` also
 hides `domain/personal/health`). `hide_folders` are path prefixes relative to
-the vault root. `hide_hot_sections` are `## ` headings of wiki/hot.md.
+the vault root, matched ignoring case. `hide_paths` are path prefixes too,
+matched exactly (case-sensitive, no leading slash). A note whose `project:`
+links to a hidden note is hidden as well, so task notes follow their project.
+`hide_hot_sections` are `## ` headings of wiki/hot.md.
 
     python3 scripts/device-profile.py                    # this device's profile
     python3 scripts/device-profile.py session-start      # what the hook prints
@@ -48,11 +52,13 @@ Stdlib only, Python 3.8 or later. Tests: tests/test_device_profile.py
 import argparse
 import json
 import os
+import re
 import socket
 import sys
 
 CONFIG = os.path.join(".vault-meta", "device-profiles.json")
 HOT_REL = "wiki/hot.md"
+WIKILINK_RE = re.compile(r"\[\[([^\]|#^]+)")
 
 
 class ProfileError(Exception):
@@ -67,11 +73,16 @@ class Profile(object):
         self.hide_tags = [str(t).strip("/ ").lower() for t in rules.get("hide_tags", [])]
         self.hide_folders = [str(p).replace("\\", "/").lstrip("/").lower()
                              for p in rules.get("hide_folders", [])]
+        # hide_paths: exact, case-sensitive prefixes of the vault-relative path.
+        self.hide_paths = [str(p).replace("\\", "/") for p in rules.get("hide_paths", [])]
         self.hot_sections = [str(h).strip().lower() for h in rules.get("hide_hot_sections", [])]
 
     def hides(self, rel, tags):
         """True when a note is hidden by its own path or tags."""
-        rel = rel.replace("\\", "/").lower()
+        rel = rel.replace("\\", "/")
+        if any(p and rel.startswith(p) for p in self.hide_paths):
+            return True
+        rel = rel.lower()
         if any(p and rel.startswith(p) for p in self.hide_folders):
             return True
         for tag in tags:
@@ -79,6 +90,26 @@ class Profile(object):
             if any(tag == t or tag.startswith(t + "/") for t in self.hide_tags if t):
                 return True
         return False
+
+    def hidden_set(self, notes):
+        """Rel paths of the notes this profile hides.
+
+        ``notes`` is a list of (rel, tags, project), ``project`` being the raw
+        `project:` frontmatter value or None. A note hidden by its own path or
+        tags is in the set, and so is a note whose project links to one by file
+        name: a task note has no tags of its own and follows its project. One
+        step only; a note that follows a project does not pass that on.
+        bin/vault-search applies the same rule.
+        """
+        hidden = set(rel for rel, tags, _ in notes if self.hides(rel, tags))
+        names = set(os.path.basename(rel)[:-3].lower() for rel in hidden)
+        for rel, _, project in notes:
+            if rel in hidden or not project:
+                continue
+            targets = set(t.strip().lower() for t in WIKILINK_RE.findall(str(project)))
+            if targets & names:
+                hidden.add(rel)
+        return hidden
 
     def hides_section(self, rel, heading):
         """True for a hot.md section this profile hides (also when it is searched)."""
@@ -219,6 +250,8 @@ def main(argv):
         print("%s: profile %s. %s" % (profile.machine, profile.name, profile.description))
         print("  hides tags: %s" % (", ".join(profile.hide_tags) or "-"))
         print("  hides folders: %s" % (", ".join(profile.hide_folders) or "-"))
+        print("  hides paths: %s" % (", ".join(profile.hide_paths) or "-"))
+        print("  hides notes whose project: links to a hidden note")
         print("  hides hot.md sections: %s" % (", ".join(profile.hot_sections) or "-"))
     return 0
 

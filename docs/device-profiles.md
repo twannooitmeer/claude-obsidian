@@ -14,7 +14,7 @@ off the device.
 | Where | Effect |
 |---|---|
 | SessionStart hook | `wiki/hot.md` is printed without the `## ` sections the profile hides, under a one-line notice. |
-| `bin/vault-search` | Hidden notes are not indexed, so no search, `links`, `outline`, `tags` or `stats` returns them. A passage in another note that links to a hidden note is left out too. The output says how many were left out. |
+| `bin/vault-search` | Hidden notes are not indexed, so no search, `links`, `outline`, `tags` or `stats` returns them. A passage in another note that links to a hidden note (by file name, title or alias) is left out too. The output says how many notes and passages were left out. |
 
 A device that is not listed, and a vault without the file, behave as before.
 
@@ -30,6 +30,7 @@ A device that is not listed, and a vault without the file, behave as before.
       "description": "Work device: personal notes stay out.",
       "hide_tags": ["domain/personal", "domain/finance/personal"],
       "hide_folders": ["wiki/people/", "wiki/health/"],
+      "hide_paths": ["Journal/"],
       "hide_hot_sections": ["Personal Threads"]
     }
   }
@@ -39,7 +40,18 @@ A device that is not listed, and a vault without the file, behave as before.
 - `machines` maps a hostname (case-insensitive) to a profile name. Find yours with `hostname`.
 - `hide_tags`: a tag and everything below it. `domain/personal` hides `domain/personal/health`
   and not `domain/personally`.
-- `hide_folders`: path prefixes from the vault root, case-insensitive.
+- `hide_folders`: path prefixes from the vault root, case-insensitive. A leading `/` is ignored.
+- `hide_paths`: path prefixes from the vault root, matched exactly: case-sensitive, with `/` as
+  the separator (a `\` in a note's path is read as `/`) and no leading `/`. `Journal/` hides
+  `Journal/2026/Day.md` but not `journal/x.md`, `Journals/x.md` or `wiki/Journal/x.md`; leave
+  out the trailing `/` to match file names that start with the prefix too. Use it when the
+  prefix must not catch a folder that differs only in case; otherwise either key works, and
+  both may be used together.
+- **Project inheritance.** A note whose `project:` frontmatter links to a hidden note is hidden
+  as well, so a task note, which usually has no tags of its own, follows its project. The link
+  is matched on the hidden note's file name (`[[Family Budget]]`, `[[Family Budget|budget]]`,
+  or one entry of a list); a link to its title or an alias does not count. It goes one step:
+  a note whose project is a note hidden this way is not hidden by it.
 - `hide_hot_sections`: `## ` headings in `wiki/hot.md`; their `###` subsections go with them.
 
 The file belongs in git with the vault, so every device reads the same one.
