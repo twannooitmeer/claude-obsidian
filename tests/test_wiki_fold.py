@@ -531,6 +531,139 @@ class TestPublish(unittest.TestCase):
         self.assertEqual(self.gh_calls(), [])
         self.assertEqual(os.listdir(os.path.join(self.root, "wiki", "folds")), [])
 
+    # --- .vault-meta/fold.json -----------------------------------------------------
+
+    def config(self, **cfg):
+        write_config(self.root, cfg)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "fold config")
+
+    def test_config_merge_makes_the_plain_command_merge(self):
+        self.config(merge=True)
+        self.assertEqual(self.publish(), 0)
+        calls = self.gh_calls()
+        self.assertEqual(calls[1], "pr merge 7 --merge --delete-branch --match-head-commit "
+                         + git(self.root, "rev-parse", "HEAD"))
+
+    def test_no_merge_flag_beats_config_merge(self):
+        self.config(merge=True)
+        self.assertEqual(self.publish("--no-merge"), 0)
+        self.assertEqual(len(self.gh_calls()), 1)
+
+    def test_env_zero_beats_config_merge(self):
+        self.config(merge=True)
+        os.environ["WIKI_FOLD_MERGE"] = "0"
+        self.assertEqual(self.publish(), 0)
+        self.assertEqual(len(self.gh_calls()), 1)
+
+    def test_config_base(self):
+        self.config(base="trunk")
+        self.assertEqual(self.publish(), 0)
+        self.assertTrue(self.gh_calls()[0].startswith("pr create --base trunk --head fold/"))
+
+    def test_config_check_cmd_gets_worse_publishes_nothing(self):
+        check = self._check_script("worse.py", self.FOLDS_EXIST +
+            "if folds: print('FAIL: test_no_folds (m.C)'); raise SystemExit(1)\n")
+        self.config(check_cmd='{python} "%s"' % os.path.join(self.tmp, "worse.py"))
+        self.assertEqual(self.publish(), 1)
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_empty_check_cmd_flag_turns_the_configured_check_off(self):
+        check = self._check_script("worse.py", self.FOLDS_EXIST +
+            "if folds: print('FAIL: test_no_folds (m.C)'); raise SystemExit(1)\n")
+        self.config(check_cmd=check)
+        self.assertEqual(self.publish("--check-cmd", ""), 0)
+        self.assertEqual(len(self.gh_calls()), 1)
+
+    def test_config_fail_pattern(self):
+        check = self._check_script("custom.py", self.FOLDS_EXIST +
+            "print('not ok 1 - old')\nif folds: print('not ok 2 - new')\nraise SystemExit(1)\n")
+        self.config(check_cmd=check, fail_pattern=r"^not ok \d+ - (\w+)$")
+        self.assertEqual(self.publish(), 1)
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_unittest_summary_count_is_not_a_new_failure(self):
+        # Before: two failures, "FAILED (failures=2)". After: one fixed, "FAILED (failures=1)".
+        check = self._check_script("fewer.py", self.FOLDS_EXIST +
+            "print('FAIL: test_a (m.C)')\n"
+            "if not folds: print('FAIL: test_b (m.C)')\n"
+            "print('FAILED (failures=%d)' % (1 if folds else 2))\nraise SystemExit(1)\n")
+        self.assertEqual(self.publish("--check-cmd", check), 0)
+        self.assertEqual(len(self.gh_calls()), 1)
+
+    def test_bad_config_refused_before_anything_is_written(self):
+        self.config(merge="yes")
+        self.assertEqual(self.publish(), 1)
+        self.config(check_comand="x")
+        self.assertEqual(self.publish(), 1)
+        self.assertEqual(os.listdir(os.path.join(self.root, "wiki", "folds")), [])
+        self.assertEqual(self.gh_calls(), [])
+
+
+def write_config(root, cfg):
+    os.makedirs(os.path.join(root, ".vault-meta"), exist_ok=True)
+    with open(os.path.join(root, ".vault-meta", "fold.json"), "w") as fh:
+        json.dump(cfg, fh)
+
+
+class TestConfigWithoutPublish(unittest.TestCase):
+    """fold.json on a plain `run` (no git needed): the related links and when the check runs."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        make_vault(self.root)
+        self.ans = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.ans)
+        batch = wf.next_batches(self.root, 4, 1)[0][0]
+        self.fid = wf.fold_id_for(self.root, 4, batch)
+        with open(os.path.join(self.ans, self.fid + ".json"), "w") as fh:
+            json.dump(good_answer(batch), fh)
+        # A check that fails once a fold exists.
+        self.worse = ("{python} -c \"import os,sys; sys.exit(1 if os.listdir('wiki/folds') else 0)\"")
+
+    def run_fold(self):
+        return wf.main(["--root", self.root, "run", "--answers", self.ans, "--today", "2026-02-01"])
+
+    def page(self):
+        with open(os.path.join(self.root, "wiki", "folds", self.fid + ".md"), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_related_links_come_before_log_and_index(self):
+        write_config(self.root, {"related": {"Fold Spec": "fold-operator spec", "Other": ""}})
+        self.assertEqual(self.run_fold(), 0)
+        page = self.page()
+        self.assertIn('related:\n  - "[[Fold Spec]]"\n  - "[[Other]]"\n  - "[[log]]"\n  - "[[index]]"\n', page)
+        self.assertIn("## Related\n\n- [[Fold Spec]] - fold-operator spec\n- [[Other]]\n- [[log]] - source entries\n",
+                      page)
+
+    def test_check_runs_on_a_plain_run_by_default(self):
+        write_config(self.root, {"check_cmd": self.worse})
+        self.assertEqual(self.run_fold(), 1)
+
+    def test_check_only_with_publish_skips_it_on_a_plain_run(self):
+        write_config(self.root, {"check_cmd": self.worse, "check_only_with_publish": True})
+        self.assertEqual(self.run_fold(), 0)
+
+    def test_comment_keys_are_allowed(self):
+        write_config(self.root, {"_comment": "why these defaults"})
+        self.assertEqual(self.run_fold(), 0)
+
+
+class TestDefaultRoot(unittest.TestCase):
+    def test_a_copy_in_the_vaults_scripts_finds_the_vault_from_elsewhere(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        make_vault(root)
+        os.makedirs(os.path.join(root, "scripts"))
+        shutil.copy(SCRIPT, os.path.join(root, "scripts", "wiki-fold.py"))
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, elsewhere)
+        r = subprocess.run([sys.executable, "-I", os.path.join(root, "scripts", "wiki-fold.py"), "status"],
+                           cwd=elsewhere, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("18 unfolded log entries", r.stdout)
+
 
 class TestWithoutGit(unittest.TestCase):
     """A vault with no .git and no index.md: `run` writes in place."""
