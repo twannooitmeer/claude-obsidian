@@ -56,7 +56,7 @@ class Vault(unittest.TestCase):
         e.update(env)
         return subprocess.run([sys.executable, SCRIPT, "--root", self.root] + list(argv),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, env=e)
+                              encoding="utf-8", errors="replace", env=e)
 
 
 class TestRules(Vault):
@@ -244,7 +244,7 @@ class TestUnderAnyName(Vault):
         e = dict(os.environ, VAULT_DEVICE_NAME="work-laptop")
         r = subprocess.run([sys.executable, self.copy, "session-start"], cwd=outside,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           universal_newlines=True, env=e)
+                           encoding="utf-8", errors="replace", env=e)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Dock order open.", r.stdout)
         self.assertNotIn("Pension", r.stdout)
@@ -256,7 +256,7 @@ class TestUnderAnyName(Vault):
         with open(os.path.join(other, "wiki", "hot.md"), "w") as fh:
             fh.write("# Other vault\n")
         r = subprocess.run([sys.executable, self.copy, "session-start"], cwd=other,
-                           stdout=subprocess.PIPE, universal_newlines=True)
+                           stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
         self.assertEqual(r.stdout, "# Other vault\n")
 
 

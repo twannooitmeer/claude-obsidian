@@ -114,7 +114,7 @@ class Base(unittest.TestCase):
         env = kw.get("env")
         return subprocess.run([sys.executable, SCRIPT, "--root", self.vault] + list(argv),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, env=env, cwd=self.tmp)
+                              encoding="utf-8", errors="replace", env=env, cwd=self.tmp)
 
     def report(self, *argv, **kw):
         r = self.run_cli("--json", *argv, **kw)
@@ -396,7 +396,7 @@ class TestOutputAndRoot(Base):
         self.config({"repos": [{"name": "harbour-app", "path": self.app}], "output": "json"})
         r = subprocess.run([sys.executable, os.path.join(self.vault, "scripts", "recent-work.py"),
                             "--since", "2026-01-01"], cwd=self.tmp, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, universal_newlines=True)
+                           stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(json.loads(r.stdout)["repos"][0]["commits"]), 2)
 

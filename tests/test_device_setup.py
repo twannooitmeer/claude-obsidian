@@ -42,7 +42,7 @@ class Base(unittest.TestCase):
     def setup_cli(self, *argv, host="work-laptop"):
         return subprocess.run([sys.executable, SCRIPT, "--root", self.vault, "--host", host]
                               + list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True)
+                              encoding="utf-8", errors="replace")
 
     def report(self, host="work-laptop"):
         r = self.setup_cli("check", "--json", host=host)
@@ -102,14 +102,14 @@ class TestGit(Base):
         self.git("init", "-q")
         self.git("remote", "add", "origin", "https://someone:s3cret-token@example.com/you/vault.git")
         before = subprocess.run(["git", "-C", self.vault, "config", "--local", "--list"],
-                                stdout=subprocess.PIPE, universal_newlines=True).stdout
+                                stdout=subprocess.PIPE, encoding="utf-8", errors="replace").stdout
         out = self.setup_cli().stdout
         rep = self.report()
         self.assertNotIn("s3cret-token", out)
         self.assertNotIn("someone", out)
         self.assertEqual(rep["git"]["remotes"]["origin"], "https://example.com/you/vault.git")
         after = subprocess.run(["git", "-C", self.vault, "config", "--local", "--list"],
-                               stdout=subprocess.PIPE, universal_newlines=True).stdout
+                               stdout=subprocess.PIPE, encoding="utf-8", errors="replace").stdout
         self.assertEqual(before, after)
 
     def test_a_vault_without_git_is_fine(self):
@@ -203,7 +203,7 @@ class TestHelperNames(Base):
         r = subprocess.run([sys.executable, os.path.join(copy, "device-setup.py"), "--root",
                             self.vault, "--host", "work-laptop", "status", "--json"],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           universal_newlines=True)
+                           encoding="utf-8", errors="replace")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["host"], "work-laptop")
 
@@ -268,7 +268,7 @@ class TestWizard(Base):
     def wizard(self, *argv, stdin=""):
         return subprocess.run([sys.executable, SCRIPT, "--root", self.vault, "--host", "work-laptop"]
                               + list(argv), input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True)
+                              encoding="utf-8", errors="replace")
 
     def ledger(self):
         self.put(".vault-meta/file-roots.json", {"machines": {}, "roots": {
@@ -343,7 +343,7 @@ class TestTransportRoot(Base):
     def test_root_option_writes_for_that_vault(self):
         r = subprocess.run([_bash(), os.path.join(REPO, "scripts", "detect-transport.sh"),
                             "--peek", "--quiet", "--root", self.vault], stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, universal_newlines=True)
+                           stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         self.assertEqual(r.returncode, 0, r.stderr)
         data = json.loads(r.stdout)
         # Git Bash reports a POSIX-style path on Windows; compare by what the folder holds.
@@ -356,7 +356,7 @@ class TestTransportRoot(Base):
 
     def test_root_without_a_folder_is_an_error(self):
         r = subprocess.run([_bash(), os.path.join(REPO, "scripts", "detect-transport.sh"), "--root"],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         self.assertEqual(r.returncode, 3)
 
 
@@ -365,7 +365,7 @@ class TestWrappers(Base):
     def test_shell_wrapper_runs_the_report(self):
         r = subprocess.run([_bash(), os.path.join(REPO, "bin", "setup-device.sh"),
                             "--root", self.vault, "--host", "work-laptop", "check"],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("prerequisites", r.stdout)
 
@@ -375,7 +375,7 @@ class TestWrappers(Base):
         r = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                             os.path.join(REPO, "bin", "setup-device.ps1"),
                             "--root", self.vault, "--host", "work-laptop", "check"],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("prerequisites", r.stdout)
 

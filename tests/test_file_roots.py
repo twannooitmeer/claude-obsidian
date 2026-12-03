@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
         env.pop("VAULT_DEVICE_NAME", None)
         return subprocess.run([sys.executable, SCRIPT, "--root", self.vault, "--host", host]
                               + list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, env=env)
+                              encoding="utf-8", errors="replace", env=env)
 
 
 class TestResolve(Base):

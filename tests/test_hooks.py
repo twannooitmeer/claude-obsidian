@@ -53,7 +53,7 @@ class HookCase(unittest.TestCase):
         e = dict(os.environ, CLAUDE_PLUGIN_ROOT=REPO, **env)
         e.pop("WIKI_LOCK_VAULT", None)
         return subprocess.run([BASH, "-c", cmd], cwd=self.dir, env=e, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+                              stderr=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=60)
 
     def vault(self, entries=0, folded=0, hot="Hot cache.\n"):
         os.makedirs(os.path.join(self.dir, "wiki", "folds"))
@@ -189,7 +189,7 @@ class TestGitVault(HookCase):
         for c in commands("PostToolUse"):
             self.assertEqual(self.run_hook(c).returncode, 0)
         r = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=self.dir,
-                           stdout=subprocess.PIPE, universal_newlines=True)
+                           stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
         self.assertEqual(r.stdout.strip(), "1", "auto-commit must be opt-in")
         out = "".join(self.run_hook(c).stdout for c in commands("Stop"))
         self.assertIn("WIKI_CHANGED", out)

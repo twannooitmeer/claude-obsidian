@@ -42,7 +42,7 @@ class TestPythonFallback(unittest.TestCase):
 
     def run_script(self, rel, *args):
         return subprocess.run([BASH, os.path.join(REPO, rel)] + list(args), env=self.env,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
                               cwd=self.tmp)
 
     def test_detect_transport_uses_python_when_python3_is_a_stub(self):
