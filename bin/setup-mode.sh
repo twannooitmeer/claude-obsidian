@@ -25,6 +25,14 @@
 
 set -euo pipefail
 
+# Python: `python3` is absent on many Windows installs, or is the Microsoft Store stub that
+# prints nothing useful; `python` or `py` works there. Each candidate must actually run.
+PY=""
+for cand in python3 python py; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys' >/dev/null 2>&1; then PY="$cand"; break; fi
+done
+[ -n "$PY" ] || { echo "ERR: no Python interpreter found (tried python3, python, py)." >&2; exit 2; }
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WM="$(dirname "$SCRIPT_DIR")/scripts/wiki-mode.py"
 # The vault is $WIKI_VAULT, else the current directory. The plugin may live
@@ -62,12 +70,12 @@ if [ ! -f "$WM" ]; then
 fi
 
 # ── Diagnostics ─────────────────────────────────────────────────────────────
-CURRENT=$(python3 "$WM" --vault "$VAULT" get 2>/dev/null || echo "para")
+CURRENT=$("$PY" "$WM" --vault "$VAULT" get 2>/dev/null || echo "para")
 say "Current mode: $CURRENT"
 
 if $CHECK_ONLY; then
   say ""
-  python3 "$WM" --vault "$VAULT" config
+  "$PY" "$WM" --vault "$VAULT" config
   exit 0
 fi
 
@@ -97,7 +105,7 @@ case "$REQUESTED_MODE" in
 esac
 
 # ── Write the mode ──────────────────────────────────────────────────────────
-python3 "$WM" --vault "$VAULT" set "$REQUESTED_MODE"
+"$PY" "$WM" --vault "$VAULT" set "$REQUESTED_MODE"
 
 # ── Seed template folders (optional) ────────────────────────────────────────
 if ! $NO_SEED; then
@@ -112,7 +120,7 @@ if ! $NO_SEED; then
     [yY]|[yY][eE][sS])
       # Folder list comes from the mode's config, so a customised mode.json
       # seeds its own folders.
-      python3 "$WM" --vault "$VAULT" folders --mode "$REQUESTED_MODE" | while IFS= read -r d; do
+      "$PY" "$WM" --vault "$VAULT" folders --mode "$REQUESTED_MODE" | while IFS= read -r d; do
         [ -n "$d" ] && mkdir -p "$VAULT/$d" && say "  created $d/"
       done
       ;;

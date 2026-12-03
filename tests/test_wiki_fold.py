@@ -483,6 +483,48 @@ class TestPublish(unittest.TestCase):
         self.assertEqual(self.publish("--check-cmd", check), 1)
         self.assertEqual(self.gh_calls(), [])
 
+    def _check_script(self, name, body):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w") as fh:
+            fh.write(body)
+        return "%s %s" % (sys.executable, path)
+
+    FOLDS_EXIST = ("import os\nfolds = os.path.isdir('wiki/folds') and os.listdir('wiki/folds')\n")
+
+    def test_a_check_already_red_for_another_reason_still_publishes(self):
+        check = self._check_script("red.py", self.FOLDS_EXIST +
+            "print('FAIL: test_old (m.C)')\nraise SystemExit(1)\n")
+        self.assertEqual(self.publish("--check-cmd", check), 0)
+        self.assertEqual(len(self.gh_calls()), 1)
+
+    def test_a_new_failure_on_top_of_a_red_check_publishes_nothing(self):
+        check = self._check_script("worse.py", self.FOLDS_EXIST +
+            "print('FAIL: test_old (m.C)')\n"
+            "if folds: print('ERROR: test_new (m.D)')\n"
+            "raise SystemExit(1)\n")
+        self.assertEqual(self.publish("--check-cmd", check), 1)
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_fail_pattern_reads_other_output(self):
+        check = self._check_script("custom.py", self.FOLDS_EXIST +
+            "print('not ok 1 - old')\n"
+            "if folds: print('not ok 2 - new')\n"
+            "raise SystemExit(1)\n")
+        self.assertEqual(self.publish("--check-cmd", check, "--fail-pattern", r"^not ok \d+ - (\w+)$"), 1)
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_env_makes_merge_the_default_and_no_merge_turns_it_off(self):
+        os.environ["WIKI_FOLD_MERGE"] = "1"
+        self.addCleanup(os.environ.pop, "WIKI_FOLD_MERGE", None)
+        self.assertEqual(self.publish("--no-merge"), 0)
+        self.assertEqual(len(self.gh_calls()), 1)
+
+    def test_env_merge_default_merges(self):
+        os.environ["WIKI_FOLD_MERGE"] = "1"
+        self.addCleanup(os.environ.pop, "WIKI_FOLD_MERGE", None)
+        self.assertEqual(self.publish(), 0)
+        self.assertTrue(self.gh_calls()[1].startswith("pr merge 7 --merge"))
+
     def test_publish_without_git_refused(self):
         rmtree(os.path.join(self.root, ".git"))
         self.assertEqual(self.publish(), 1)

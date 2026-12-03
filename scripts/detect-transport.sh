@@ -28,6 +28,17 @@
 
 set -euo pipefail
 
+# Python: `python3` is absent on many Windows installs, or is the Microsoft Store stub that
+# prints nothing useful; `python` or `py` works there. Each candidate must actually run.
+PY=""
+for cand in python3 python py; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys' >/dev/null 2>&1; then PY="$cand"; break; fi
+done
+if [ -z "$PY" ]; then
+  echo "ERR: no Python interpreter found (tried python3, python, py). Install Python 3 and ensure it is on PATH." >&2
+  exit 2
+fi
+
 VAULT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 META_DIR="${VAULT_ROOT}/.vault-meta"
 OUTPUT_FILE="${META_DIR}/transport.json"
@@ -60,7 +71,8 @@ log() { $QUIET || echo "$@" >&2; }
 # transport.json heredoc — newlines, backslashes, control chars in upstream
 # binaries (obsidian-cli --version) would otherwise break the JSON.
 json_escape() {
-  python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().strip()), end="")'
+  # tr strips a stray CR that Windows Python's stdout translation leaves behind
+  "$PY" -c 'import json,sys; print(json.dumps(sys.stdin.read().strip()), end="")' | tr -d '\r'
 }
 
 mkdir -p "$META_DIR" || {
@@ -82,7 +94,7 @@ MANUAL_OVERRIDE_FLAG=false
 MANUAL_OVERRIDE_PREFERRED=""
 MANUAL_OVERRIDE_CHAIN=""
 if [ -f "$OUTPUT_FILE" ]; then
-  MANUAL_PARSE="$(python3 - "$OUTPUT_FILE" 2>/dev/null <<'PYEOF'
+  MANUAL_PARSE="$("$PY" - "$OUTPUT_FILE" 2>/dev/null <<'PYEOF' | tr -d '\r'
 import json, sys
 try:
     with open(sys.argv[1]) as fh:

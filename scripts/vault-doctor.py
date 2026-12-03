@@ -292,6 +292,9 @@ class Vault:
     def resolve_wiki(self, target, embed):
         """The vault-relative path a wikilink points at, or None."""
         t = target.split("|", 1)[0].split("#", 1)[0].strip()
+        # `[[Note\|alias]]` is the escaped pipe a link needs inside a table.
+        if t.endswith("\\"):
+            t = t[:-1].rstrip()
         if not t:
             return "SELF"
         if "{{" in t or "<%" in t:
@@ -305,7 +308,9 @@ class Vault:
                         return r
             return None
         ext = os.path.splitext(tl)[1]
-        if ext and ext != ".md":
+        # A dot in a note's name ("example.com 2026", "v0.30.5") is not an extension:
+        # a note by that whole name wins.
+        if ext and ext != ".md" and tl not in self.stems:
             hit = self.names.get(tl)
             return hit[0] if hit else None
         stem = tl[:-3] if tl.endswith(".md") else tl
