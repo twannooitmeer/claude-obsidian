@@ -2,7 +2,7 @@
 """scripts/wiki-log-rotate.py: closed, folded years leave wiki/log.md.
 
   - dry run by default: nothing is written
-  - a closed year whose entries are all folded moves to wiki/log/<year>.md,
+  - a closed year whose entries are all folded moves to wiki/log/log-<year>.md,
     newest first, every entry once, with one log entry saying so
   - the current year never moves, folded or not
   - a closed year with one unfolded entry stays whole
@@ -83,7 +83,7 @@ class TestRotate(unittest.TestCase):
         before = self.read("wiki/log.md")
         code, out = self.run_rotate()
         self.assertEqual(code, 0)
-        self.assertIn("2025: 3 entries -> wiki/log/2025.md (dry run)", out)
+        self.assertIn("2025: 3 entries -> wiki/log/log-2025.md (dry run)", out)
         self.assertIn("2024: 1 unfolded entry", out)
         self.assertEqual(self.read("wiki/log.md"), before)
         self.assertFalse(os.path.exists(os.path.join(self.root, "wiki", "log")))
@@ -92,7 +92,7 @@ class TestRotate(unittest.TestCase):
         code, out = self.run_rotate("--apply")
         self.assertEqual(code, 0, out)
         log = self.read("wiki/log.md")
-        year = self.read("wiki/log/2025.md")
+        year = self.read("wiki/log/log-2025.md")
         self.assertTrue(log.startswith(FM), "the log's head must stay")
         self.assertIn("current year, folded", log)
         self.assertIn("folded 2024", log, "2024 has an unfolded entry, so it stays whole")
@@ -109,19 +109,19 @@ class TestRotate(unittest.TestCase):
 
     def test_second_run_changes_nothing(self):
         self.run_rotate("--apply")
-        log, year = self.read("wiki/log.md"), self.read("wiki/log/2025.md")
+        log, year = self.read("wiki/log.md"), self.read("wiki/log/log-2025.md")
         code, out = self.run_rotate("--apply")
         self.assertEqual(code, 0)
         self.assertIn("nothing to move", out)
-        self.assertEqual((self.read("wiki/log.md"), self.read("wiki/log/2025.md")), (log, year))
+        self.assertEqual((self.read("wiki/log.md"), self.read("wiki/log/log-2025.md")), (log, year))
 
     def test_existing_year_file_gets_no_duplicates(self):
         os.makedirs(os.path.join(self.root, "wiki", "log"))
-        self.write("wiki/log/2025.md", "---\ntype: meta\nupdated: 2025-01-01\n---\n\n# Log 2025\n\n"
+        self.write("wiki/log/log-2025.md", "---\ntype: meta\nupdated: 2025-01-01\n---\n\n# Log 2025\n\n"
                    + entry("2025-12-30", "late in 2025", "- the quokka keyword lives here")
                    + "\n" + entry("2025-01-05", "moved earlier"))
         self.run_rotate("--apply")
-        year = self.read("wiki/log/2025.md")
+        year = self.read("wiki/log/log-2025.md")
         self.assertEqual(year.count("late in 2025"), 1)
         self.assertEqual(year.count("mid 2025"), 1)
         self.assertLess(year.index("mid 2025"), year.index("moved earlier"))
@@ -140,7 +140,7 @@ class TestRotate(unittest.TestCase):
                              capture_output=True, text=True, cwd=self.root,
                              env={**os.environ, "VAULT_SEARCH_URL": ""})
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("wiki/log/2025.md", out.stdout.replace("\\", "/"))
+        self.assertIn("wiki/log/log-2025.md", out.stdout.replace("\\", "/"))
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ description: >
   Triggers on: "set up wiki", "scaffold vault", "create knowledge base", "/wiki",
   "wiki setup", "obsidian vault", "knowledge base", "second brain setup",
   "running notetaker", "persistent memory", "llm wiki".
-allowed-tools: Read Write Edit Glob Grep Bash
+allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 
 # wiki: Claude + Obsidian Knowledge Companion
@@ -28,7 +28,8 @@ Three layers:
 vault/
 ├── raw/        # Layer 1: immutable source documents
 ├── wiki/       # Layer 2: LLM-generated knowledge base
-└── CLAUDE.md   # Layer 3: schema and instructions (this plugin)
+├── AGENTS.md   # Layer 3: schema and instructions, for any agent
+└── CLAUDE.md   # imports AGENTS.md (one line: @AGENTS.md)
 ```
 
 The raw folder is `raw/` in a new vault. A vault that already has `.raw/` keeps it, and
@@ -172,16 +173,18 @@ Steps:
 7. Copy the plugin's `_templates/` into the vault's `_templates/` (concept, entity,
    source, question, comparison, project, resource, synthesis, decision, task).
 8. Apply visual customization. Read `references/css-snippets.md`. Create `.obsidian/snippets/vault-colors.css`.
-9. Create the vault CLAUDE.md using the template below.
+9. Create the vault's `AGENTS.md` from the template below, and a `CLAUDE.md` whose whole
+   content is the one line `@AGENTS.md`, so Claude Code and every other agent read the
+   same instructions.
 10. Ask whether to put the vault under git. Everything works without it; git adds history
     and safe multi-session work. On a yes, read `references/git-setup.md`. Never run
     `git init` unasked, and warn that a `.git` folder inside a OneDrive or similar synced
     folder tends to corrupt.
 11. Present the structure and ask: "Want to adjust anything before we start?"
 
-### Vault CLAUDE.md Template
+### Vault AGENTS.md Template
 
-Create this file in the vault root when scaffolding a new project vault (not this plugin directory):
+Create this file in the vault root when scaffolding a new project vault (not this plugin directory). Then write `CLAUDE.md` next to it containing only `@AGENTS.md`:
 
 ```markdown
 # [WIKI NAME]: LLM Wiki
@@ -301,7 +304,7 @@ When working on this skill, apply the 10-principle loop. See [`skills/think/SKIL
 | 3 | LISTEN | The user's one-sentence vault description; the whole scaffold flows from this. Ask before assuming. |
 | 4 | THINK | Which folders, templates, substrate (kepano-substrate vs self-hosted)? Pick deliberately, not reflexively. |
 | 5 | CONNECT (lat) | How does this vault relate to the user's other projects? Cross-project reference is a first-class use case. |
-| 6 | CONNECT (sys) | Hooks + `.vault-meta/` + plugin install + CLAUDE.md routing rules wire together at setup. |
+| 6 | CONNECT (sys) | Hooks + `.vault-meta/` + plugin install + AGENTS.md routing rules wire together at setup. |
 | 7 | FEEL | First-run UX is the make-or-break moment for adoption. Confusion at scaffold = abandoned vault. |
 | 8 | ACCEPT | The scaffold is opinionated; don't pretend it's neutral. Document the opinions in the scaffold output. |
 | 9 | CREATE | Scaffold the folders, write `hot.md` + `index.md` + `log.md` with starting structure. |

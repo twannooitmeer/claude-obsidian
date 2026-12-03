@@ -89,7 +89,7 @@ claude
 ```
 
 Type `/wiki`. It asks one question (what the vault is for), proposes PARA, and creates the
-folders, `wiki/index.md`, `log.md`, `hot.md`, `overview.md`, the templates and a `CLAUDE.md`
+folders, `wiki/index.md`, `log.md`, `hot.md`, `overview.md`, the templates, an `AGENTS.md` and a `CLAUDE.md` that imports it
 for the vault. Last, it asks whether to put the vault under git; in a synced folder, say no.
 
 ## 6. Check it worked

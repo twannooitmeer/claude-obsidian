@@ -20,7 +20,7 @@ small Python 3.8 or shell scripts with nothing to install.
 - [Several sessions, one vault](#several-sessions-one-vault)
 - [Search](#search)
 - [Vendoring: the skills inside the vault](#vendoring-the-skills-inside-the-vault)
-- [Arriving in 1.10](#arriving-in-110)
+- [More docs](#more-docs)
 - [Relation to upstream](#relation-to-upstream)
 - [Limits](#limits)
 
@@ -154,6 +154,8 @@ habits that keep a vault useful.
 | `autoresearch` | Searches the web, reads sources, files a `Research - <topic>` hub and the pages it spawns | "research X" |
 | `wiki-lint` | Health check: runs `vault-doctor` for everything a script can decide, then judges stale claims and missing cross-references | "lint the wiki" |
 | `task` | One note per thing left for you when a session ends, listed in an Obsidian Base | "leave me a task to ..." |
+| `ingest-recent-work` | Pulls commits and pull requests from other repositories into the project notes that mention them | "catch the wiki up on my work" |
+| `device-setup` | Sets up an existing vault on a new machine: prerequisites, device registration, what differs | "set up this device" |
 | `wiki-fold` | Rolls the oldest log entries up into `wiki/folds/` | "fold the log" |
 | `wiki-mode` | Shows or changes the vault's mode and where each page type is filed | "which mode is this vault in?" |
 | `defuddle` | Cleans a web page to Markdown before ingest, with URL safety checks | "clean this URL" |
@@ -180,13 +182,18 @@ All standard library, Python 3.8 or later, or bash that runs in Git Bash.
 | `scripts/wiki-fold.py` | The log fold as a script: picks the batch, renders the page, checks the model's prose against the entries it cites. Can run on a schedule ([docs/scheduled-fold.md](docs/scheduled-fold.md)). |
 | `scripts/vault-doctor.py` | Read-only checker: frontmatter, type against folder, status values, tags, file names, links that resolve, orphans. Exit 1 on findings. |
 | `scripts/hot-merge.py` | A git merge driver for `wiki/hot.md` that merges by thread (`skills/wiki/references/hot-merge.md`) |
-| `scripts/wiki-log-rotate.py` | Moves a year out of `wiki/log.md` into `wiki/log/<year>.md` once folds cover it |
+| `scripts/wiki-log-rotate.py` | Moves a year out of `wiki/log.md` into `wiki/log/log-<year>.md` once folds cover it |
 | `scripts/task-digest.py` | A digest of the task notes: open, overdue, old, or looking done |
 | `scripts/wiki-lock.sh` | Advisory page locks for parallel writers, without `flock`, so it works on macOS and Git Bash |
 | `scripts/detect-transport.sh` | Finds whether the Obsidian CLI or an MCP server is available (optional; the file system is the default) |
+| `scripts/device-profile.py` | A per-device filter that leaves personal notes out of search and the hot cache ([docs/device-profiles.md](docs/device-profiles.md)) |
+| `scripts/file-roots.py` | Resolves the ledger of folders outside the vault, per machine ([docs/file-roots.md](docs/file-roots.md)) |
+| `scripts/device-setup.py` | Checks a new device against the vault and registers it |
+| `scripts/recent-work.py` | Lists commits and pull requests in other repositories since the last ingest; only reads |
 | `scripts/vendor.py` | Copies the skills and helpers into a vault and keeps that copy current; see [Vendoring](#vendoring-the-skills-inside-the-vault) |
 | `bin/check.sh`, `bin/check.ps1` | Prerequisite check, read-only |
 | `bin/new-vault.sh`, `bin/new-vault.ps1` | Creates an empty vault folder and prints the next steps |
+| `bin/setup-device.sh`, `bin/setup-device.ps1` | Wrappers that run `scripts/device-setup.py` for the vault in this folder |
 | `bin/setup-mode.sh` | Picks a mode interactively and creates its folders |
 
 How a skill finds a helper in either layout: the skills resolve the path as
@@ -284,7 +291,7 @@ python3 scripts/vendor.py apply     # three-way merge; your own edits survive
 python3 scripts/vendor.py verify    # fails while conflict markers are left
 ```
 
-`init` copies `skills/` to `.claude/skills/`, `agents/` to `.claude/agents/`, `scripts/` and
+`init` copies `skills/` to `.claude/skills/`, `agents/` to `.claude/agents/`, `scripts/`, `_templates/` and
 `bin/vault-search`, and the licence, and records the source commit in
 `.claude/skills/upstreams.json`. `apply` merges each file from that recorded base, so an edit
 you made to a skill is kept, and a clash is left as labelled conflict markers with a report.
@@ -293,18 +300,15 @@ Never install the plugin on top of a vendored copy: every skill would load twice
 `wiki` and once as `obsidian-claude-wiki:wiki`, and either may answer. The hooks do not come
 with a vendored copy. Details: [docs/vendoring.md](docs/vendoring.md).
 
-## Arriving in 1.10
+## More docs
 
-Being built for 1.10 alongside this documentation. Named here so you know what is coming;
-until they land, they are not in the tree.
-
-| Item | Kind |
+| Page | About |
 |---|---|
-| `scripts/device-profile.py` | A per-device filter that leaves personal notes out of search and the hot cache |
-| `scripts/file-roots.py` | A ledger of folders outside the vault for binaries and code, per machine |
-| `scripts/recent-work.py` | Finds commits and merged pull requests in other repositories |
-| skills `device-setup`, `ingest-recent-work` | New-device setup; pulling outside work into project notes |
-| `docs/file-roots.md` | The file-roots ledger |
+| [docs/install-guide.md](docs/install-guide.md), [docs/first-week.md](docs/first-week.md), [docs/cheatsheet.md](docs/cheatsheet.md), [docs/ways-of-working.md](docs/ways-of-working.md) | Install with the Windows details, the first week, one page to keep open, the habits |
+| [docs/multi-session.md](docs/multi-session.md), [docs/sub-sessions.md](docs/sub-sessions.md), [docs/routines.md](docs/routines.md), [docs/scheduled-fold.md](docs/scheduled-fold.md) | Several sessions in one vault, briefs for sub-sessions, ready routine prompts, the scheduled fold |
+| [docs/device-profiles.md](docs/device-profiles.md) | Leaving personal notes out of search and the hot cache on a work device |
+| [docs/file-roots.md](docs/file-roots.md) | The ledger of folders outside the vault, resolved per machine |
+| [docs/vendoring.md](docs/vendoring.md), [docs/search-by-meaning.md](docs/search-by-meaning.md) | Copying the skills into a vault; the optional search service |
 
 ## Relation to upstream
 

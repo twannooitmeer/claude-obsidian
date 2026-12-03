@@ -1,7 +1,7 @@
 # Roadmap
 
-Status words: **done**, **port** (exists in the maintainer's vault, needs its private
-assumptions taken out), **build** (new), **decide** (needs a decision first).
+Status words: **done**, **open** (not finished). Waves 0 to 3 and the "Later" table are done and
+are in 1.10.0 (`CHANGELOG.md` has the detail); what is open is under "Next" at the end.
 
 ## Wave 0: the fork (done)
 
@@ -11,7 +11,10 @@ assumptions taken out), **build** (new), **decide** (needs a decision first).
   their tests). It needed a per-device setup run, a git-ignored index and a local Ollama, so it
   could not work in a cloud session. `vault-search` replaces it in wave 1.
 
-## Wave 1: what the vault already runs (port)
+## Wave 1: what the vault already runs (done)
+
+Shipped: everything below, as `bin/vault-search`, `wiki-mode.py`, `wiki-fold.py`, `wiki-lock.sh`,
+the skill changes and the Stop-hook warning.
 
 | Item | What it brings | Source in the vault |
 |---|---|---|
@@ -29,7 +32,10 @@ assumptions taken out), **build** (new), **decide** (needs a decision first).
 | defuddle safety contract | https only; credentials, private hosts and cross-host redirects refused; current `defuddle parse` syntax. | `defuddle` skill text |
 | Research hubs | `Research - <topic>`: open questions in `questions/`, finished write-ups in `synthesis/`, linked back from every page they spawned. | `autoresearch`, `save` skill text |
 
-## Wave 2: the vault as something testable (port, then build)
+## Wave 2: the vault as something testable (done)
+
+Shipped: `scripts/vault-doctor.py`, `tests/test_skills.py`, CI on three operating systems with
+an install test, and `tests/test_no_private_names.py`.
 
 - **`vault-doctor`**: one standard-library checker in place of the model-driven half of
   `wiki-lint`: type against folder, canonical `status`, tag rules, colon-free and unique
@@ -41,9 +47,10 @@ assumptions taken out), **build** (new), **decide** (needs a decision first).
   which is what found three install-breaking problems in a team starter pack.
 - **Leak test**: hashed client and host names that must not appear anywhere in the repository.
 
-## Wave 3: starter-pack fit (build)
+## Wave 3: starter-pack fit (done)
 
-Waves 2, 3 and the "Later" list are approved to build once wave 1 is in.
+Shipped: `bin/new-vault.*`, `bin/check.*`, `scripts/vendor.py`, the `/wiki` git question, and
+`docs/` (install guide, ways of working, first week, cheat sheet, vendoring, search by meaning).
 
 Lessons from rolling the plugin out to a team on Windows laptops:
 
@@ -65,21 +72,23 @@ Lessons from rolling the plugin out to a team on Windows laptops:
   the service's own repository. The service is not part of this plugin: it needs Python 3.12,
   Postgres and a model.
 
-## Later (build, approved)
+## Later (done)
 
-| Idea | Why |
-|---|---|
-| A merge driver for `hot.md` | Union merge is wrong for it; a driver keyed on the thread name would let two sessions change different threads without a conflict. |
-| Session-end task notes | One note per thing left for the human, surfaced in an Obsidian Base, instead of a recap that scrolls away. |
-| Device profiles | A work device leaves personal notes out of search and out of the hot cache. A filter, not access control. |
-| External file roots | A ledger of named folders outside the vault for binaries and code, resolved per hostname. |
-| Device setup | Reproduce an existing vault's Obsidian profile and remotes on a new machine. |
-| Recent-work ingest | Pull commits and merged pull requests from other repositories into project notes. |
-| Sub-session briefs | A brief template so a session started by another session still writes log, status and hot cache. |
-| Log by year | Move closed years out of `log.md` once folds cover them; the file reaches 1 MB in six months. |
-| Bases instead of Dataview | Dashboards as native `.base` files, no community plugin. |
-| Routine pack | Fold daily, doctor weekly, stale-task digest weekly, as ready prompts. |
-| `AGENTS.md` first | One tool-neutral instruction file that `CLAUDE.md` imports, replacing the separate Cursor, Windsurf, Gemini and Copilot files. |
+All eleven shipped in 1.10.0.
+
+| Idea | Why | Shipped as |
+|---|---|---|
+| A merge driver for `hot.md` | Union merge is wrong for it; a driver keyed on the thread name would let two sessions change different threads without a conflict.  `scripts/hot-merge.py` |
+| Session-end task notes | One note per thing left for the human, surfaced in an Obsidian Base, instead of a recap that scrolls away.  skill `task`, `scripts/task-digest.py` |
+| Device profiles | A work device leaves personal notes out of search and out of the hot cache. A filter, not access control.  `scripts/device-profile.py`, `docs/device-profiles.md` |
+| External file roots | A ledger of named folders outside the vault for binaries and code, resolved per hostname.  `scripts/file-roots.py`, `docs/file-roots.md` |
+| Device setup | Reproduce an existing vault's Obsidian profile and remotes on a new machine.  skill `device-setup`, `scripts/device-setup.py`, `bin/setup-device.*` |
+| Recent-work ingest | Pull commits and merged pull requests from other repositories into project notes.  skill `ingest-recent-work`, `scripts/recent-work.py` |
+| Sub-session briefs | A brief template so a session started by another session still writes log, status and hot cache.  `_templates/brief.md`, `docs/sub-sessions.md` |
+| Log by year | Move closed years out of `log.md` once folds cover them; the file reaches 1 MB in six months.  `scripts/wiki-log-rotate.py` (`wiki/log/log-<year>.md`) |
+| Bases instead of Dataview | Dashboards as native `.base` files, no community plugin.  `skills/wiki/references/bases-dashboards.md`, `.base` templates under `skills/` |
+| Routine pack | Fold daily, doctor weekly, stale-task digest weekly, as ready prompts.  `docs/routines.md` |
+| `AGENTS.md` first | One tool-neutral instruction file that `CLAUDE.md` imports, replacing the separate Cursor, Windsurf, Gemini and Copilot files.  `AGENTS.md`, and the scaffold writes the same pair |
 
 ## Switched off or removed
 
@@ -98,3 +107,13 @@ Decided 2026-12-03.
 | `canvas` skill's `/banana` integration | Wave 1: integration removed, canvas stays | Depends on a separate plugin. |
 | `wiki-cli`, `detect-transport.sh`, MCP and REST references | Kept as optional, never on the default path | The file system is the transport that exists everywhere. |
 | Vault types A to F, LYT and Zettelkasten modes | **Kept** | Several options stay on offer; PARA is the default. |
+
+## Next (open)
+
+- Run the PowerShell scripts (`bin/check.ps1`, `bin/new-vault.ps1`, `bin/setup-device.ps1`) on real Windows.
+- Open the `.base` files (the dashboards and the Open Tasks base) in Obsidian.
+- Run each routine prompt in `docs/routines.md` once, unattended.
+- Review upstream periodically for changes worth porting by hand.
+- Take lessons from a second starter pack, as the first one gave wave 3.
+
+The vault-side adoption guide is `docs/vendoring.md`.

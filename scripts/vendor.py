@@ -73,13 +73,14 @@ DEFAULT_NAME = "obsidian-claude-wiki"
 DEFAULT_TRACK = "branch:lite"
 
 # What `init` copies: the skills, the agents they dispatch, every helper the
-# skills call (scripts/ and the search tool), and the licence, which MIT asks
+# skills call (scripts/, the search tool and the page templates), and the licence, which MIT asks
 # to travel with the copy. Setup scripts, docs and tests stay in the plugin.
 DEFAULT_PATHS = [
     {"from": "skills", "to": ".claude/skills"},
     {"from": "agents", "to": ".claude/agents"},
     {"from": "scripts", "to": "scripts"},
     {"from": "bin/vault-search", "to": "bin/vault-search"},
+    {"from": "_templates", "to": "_templates"},
     {"from": "LICENSE", "to": ".claude/skills/LICENSE"},
 ]
 DEFAULT_EXCLUDE = [".claude/skills/upstreams.json"]

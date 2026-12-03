@@ -75,6 +75,10 @@ def make_source(d):
     write(src / "agents" / "wiki-ingest.md", "agent\n")
     write(src / "scripts" / "wiki-mode.py", "print('mode')\n")
     write(src / "bin" / "vault-search", "print('search')\n")
+    write(src / "_templates" / "task.md", "template\n")
+    write(src / "skills" / "wiki" / "references" / "gitattributes-template", "wiki/log.md merge=union\n")
+    write(src / "skills" / "task" / "references" / "Open Tasks.base", "views: []\n")
+    write(src / "extras" / "dragonscale" / "x.py", "not vendored\n")
     write(src / "bin" / "setup-vault.sh", "echo not vendored\n")
     write(src / "docs" / "x.md", "not vendored\n")
     write(src / "LICENSE", "MIT\n")
@@ -107,10 +111,13 @@ def test_init():
         rc, out = init(src, vault)
         check("init: exit 0", rc == 0, out)
         for rel in (".claude/skills/wiki/SKILL.md", ".claude/agents/wiki-ingest.md",
-                    "scripts/wiki-mode.py", "bin/vault-search", ".claude/skills/LICENSE"):
+                    "scripts/wiki-mode.py", "bin/vault-search", ".claude/skills/LICENSE",
+                    "_templates/task.md", ".claude/skills/wiki/references/gitattributes-template",
+                    ".claude/skills/task/references/Open Tasks.base"):
             check("init: copies " + rel, (vault / rel).is_file())
         check("init: leaves setup scripts and docs in the plugin",
-              not (vault / "bin" / "setup-vault.sh").exists() and not (vault / "docs").exists())
+              not (vault / "bin" / "setup-vault.sh").exists() and not (vault / "docs").exists()
+              and not (vault / "extras").exists() and not (vault / "scripts" / "dragonscale").exists())
         check("init: leaves the vault's own files alone", read(vault / "wiki" / "index.md") == "mine\n")
         cfg = json.loads(read(vault / CONFIG))
         u = cfg["upstreams"][0]

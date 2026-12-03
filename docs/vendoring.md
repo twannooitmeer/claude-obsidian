@@ -57,6 +57,7 @@ branch `lite`) into a temporary folder and copies, at that commit:
 | `skills/` | `.claude/skills/` |
 | `agents/` | `.claude/agents/` |
 | `scripts/` | `scripts/` |
+| `_templates/` | `_templates/` |
 | `bin/vault-search` | `bin/vault-search` |
 | `LICENSE` | `.claude/skills/LICENSE` |
 
@@ -173,7 +174,7 @@ where sessions run. The search skill does the same with a fallback:
 VS="${CLAUDE_PLUGIN_ROOT}/bin/vault-search"; [ -f "$VS" ] || VS="bin/vault-search"
 ```
 
-This is also why `vendor.py` copies `scripts/` and `bin/vault-search` to the vault root and
+This is also why `vendor.py` copies `scripts/`, `_templates/` and `bin/vault-search` to the vault root and
 not under `.claude/`.
 
 ## What a vendored copy does not get

@@ -14,7 +14,7 @@ and each one ends the same way:
 | Vault doctor | weekly | nothing, or one report note |
 | Task digest | weekly | `wiki/meta/Task Digest.md` |
 | Hot cache trim | weekly | `wiki/hot.md`, `wiki/log.md` |
-| Log by year | yearly, in January | `wiki/log.md`, `wiki/log/<year>.md` |
+| Log by year | yearly, in January | `wiki/log.md`, `wiki/log/log-<year>.md` |
 
 ## Where the scripts are
 
@@ -111,7 +111,7 @@ into it locally.
 ## Log by year (yearly)
 
 Once the folds cover a closed year, `scripts/wiki-log-rotate.py` moves its entries from
-`wiki/log.md` to `wiki/log/<year>.md`. It never touches the current year.
+`wiki/log.md` to `wiki/log/log-<year>.md`. It never touches the current year.
 
 ```text
 Move closed, folded years out of wiki/log.md. Work in the vault root.

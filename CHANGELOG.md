@@ -28,7 +28,8 @@ core. Everything below is relative to v1.9.2. Rules: `FORK.md`; plan: `ROADMAP.m
   ones that need git do nothing without it (`tests/test_hooks.py`).
 - `wiki/log.md` merges by union in git (`.gitattributes`, and the new
   `skills/wiki/references/gitattributes-template`, which also pins LF line endings).
-- **`AGENTS.md` is the one instruction file**; `CLAUDE.md` imports it with `@AGENTS.md`.
+- **`AGENTS.md` is the one instruction file**; `CLAUDE.md` imports it with `@AGENTS.md`. The `/wiki` scaffold writes the same pair into a new vault.
+- `vendor.py init` also copies `_templates/`.
 - **Documentation rewritten for this line**: `README.md`, `WIKI.md` (the schema, now short),
   `CONTRIBUTING.md`, `SECURITY.md`, `PRIVACY.md`, and `docs/install-guide.md`.
 
@@ -61,7 +62,7 @@ core. Everything below is relative to v1.9.2. Rules: `FORK.md`; plan: `ROADMAP.m
   (`tests/test_no_private_names.py`), and an install test from a throwaway Claude Code
   configuration in CI.
 - **Session mechanics**: `scripts/hot-merge.py`, a merge driver for `wiki/hot.md` by thread;
-  `scripts/wiki-log-rotate.py`, which moves a year the folds cover out of `wiki/log.md`; the
+  `scripts/wiki-log-rotate.py`, which moves a year the folds cover out of `wiki/log.md` into `wiki/log/log-<year>.md`; the
   `task` skill and `scripts/task-digest.py` for session-end task notes in an Obsidian Base;
   `_templates/brief.md` and `docs/sub-sessions.md` for sessions started by other sessions;
   Bases dashboards (`skills/wiki/references/bases-dashboards.md`); and a routine pack
@@ -81,6 +82,7 @@ core. Everything below is relative to v1.9.2. Rules: `FORK.md`; plan: `ROADMAP.m
 - The Cursor, Windsurf, Gemini and Copilot rule files and their installer; `AGENTS.md`
   replaces them.
 - The pre-commit verifier agent.
+- `bin/setup-vault.sh`, which installed the removed Obsidian community plugins; `bin/new-vault.*` and `/wiki` replace it.
 - The canvas skill's image-generation integration (the canvas skill stays).
 - `docs/compound-vault-guide.md` and `docs/methodology-modes-guide.md`, which described the
   removed retrieval pipeline and the old mode setup; the README and `skills/wiki-mode/` cover
