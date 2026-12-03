@@ -8,7 +8,7 @@ description: >
   Triggers on: "/autoresearch", "autoresearch", "research [topic]", "deep dive into [topic]",
   "investigate [topic]", "find everything about [topic]", "research and file",
   "go research", "build a wiki on".
-allowed-tools: Read Write Edit Glob Grep WebFetch WebSearch
+allowed-tools: Read, Write, Edit, Glob, Grep, WebFetch, WebSearch, Bash
 ---
 
 # autoresearch: Autonomous Research Loop
@@ -27,7 +27,7 @@ The research loop writes a lot: source pages, concept pages, entity pages, manif
 - **mcp-obsidian** / **mcpvault**: `mcp__obsidian-vault__write_note`
 - **filesystem**: Claude's `Write` tool with absolute path
 
-Full decision tree: [`wiki/references/transport-fallback.md`](../../wiki/references/transport-fallback.md). Web fetches (`WebFetch`/`WebSearch`) are transport-agnostic.
+Full decision tree: the transport section of `skills/wiki-cli/SKILL.md`. Web fetches (`WebFetch`/`WebSearch`) are transport-agnostic.
 
 ---
 

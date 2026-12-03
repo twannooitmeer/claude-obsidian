@@ -1,0 +1,110 @@
+{
+  "_about": "Invented requests per skill, read by tests/test_skills.py. should_route: the skill must rank within the top 3 by word overlap with its description. should_not_route: the skill must not be the top hit. Write requests in your own words, never copied from a description's trigger list, or the case tests nothing. A skill with no cases is a warning, not a failure. Run `python3 tests/test_skills.py --report` to see the ranks.",
+  "skills": {
+    "autoresearch": {
+      "should_route": [
+        "research the pros and cons of heat pumps and file everything in the wiki",
+        "run an autonomous research loop on solid state batteries"
+      ],
+      "should_not_route": ["lint the vault for dead links"]
+    },
+    "canvas": {
+      "should_route": [
+        "put this screenshot on the canvas next to the roadmap",
+        "create a canvas with zones for my reading list"
+      ],
+      "should_not_route": ["search the vault for notes about tax"]
+    },
+    "defuddle": {
+      "should_route": [
+        "strip the ads and navigation from this article url before I ingest it",
+        "get clean readable markdown from a web page"
+      ],
+      "should_not_route": ["fold the log into a rollup"]
+    },
+    "obsidian-bases": {
+      "should_route": [
+        "build a database view of my tasks with filters and a formula column",
+        "write a .base file that lists notes as cards"
+      ],
+      "should_not_route": ["check the wiki for orphan pages"]
+    },
+    "obsidian-markdown": {
+      "should_route": [
+        "how do I write a callout and an embed in Obsidian flavored markdown",
+        "what is the right wikilink syntax with an alias"
+      ],
+      "should_not_route": ["fold the oldest log entries"]
+    },
+    "save": {
+      "should_route": [
+        "save this answer into the wiki as a note",
+        "file this conversation so I keep the insight"
+      ],
+      "should_not_route": ["lint the wiki"]
+    },
+    "think": {
+      "should_route": [
+        "walk through this decision with a structured thinking loop",
+        "audit my reasoning before I commit to the plan"
+      ],
+      "should_not_route": ["fold the log"]
+    },
+    "vault-search": {
+      "should_route": [
+        "which notes mention the quarterly budget",
+        "find everything we have written about the migration, ranked"
+      ],
+      "should_not_route": ["strip ads from this page"]
+    },
+    "wiki": {
+      "should_route": [
+        "scaffold the structure of a persistent knowledge base from one sentence",
+        "help me with the hot cache across my projects"
+      ],
+      "should_not_route": ["fold the log entries"]
+    },
+    "wiki-cli": {
+      "should_route": [
+        "which transport should I use to write into the vault, the obsidian command line or plain files",
+        "append text to today's daily note through the obsidian command line"
+      ],
+      "should_not_route": ["run a health check on the wiki"]
+    },
+    "wiki-fold": {
+      "should_route": [
+        "roll up the oldest log entries into a fold page",
+        "the log backlog is growing, run a fold"
+      ],
+      "should_not_route": ["ingest this pdf"]
+    },
+    "wiki-ingest": {
+      "should_route": [
+        "read this transcript and file it into the wiki",
+        "process every file I dropped in raw"
+      ],
+      "should_not_route": ["roll up the log"]
+    },
+    "wiki-lint": {
+      "should_route": [
+        "check the vault for broken links and notes nothing points to",
+        "audit the wiki for pages with missing frontmatter and stale claims"
+      ],
+      "should_not_route": ["write a new concept page about caching"]
+    },
+    "wiki-mode": {
+      "should_route": [
+        "which folder does a new decision note go in",
+        "switch my vault from PARA to Zettelkasten"
+      ],
+      "should_not_route": ["search for notes about travel"]
+    },
+    "wiki-query": {
+      "should_route": [
+        "based on the wiki, summarize what we decided about hosting",
+        "answer this question from the notes and cite the pages"
+      ],
+      "should_not_route": ["create a canvas"]
+    }
+  }
+}
