@@ -26,12 +26,17 @@ Three layers:
 
 ```
 vault/
-├── .raw/       # Layer 1: immutable source documents
+├── raw/        # Layer 1: immutable source documents
 ├── wiki/       # Layer 2: LLM-generated knowledge base
 └── CLAUDE.md   # Layer 3: schema and instructions (this plugin)
 ```
 
-Standard wiki structure:
+The raw folder is `raw/` in a new vault. A vault that already has `.raw/` keeps it, and
+`raw_folder` in `.vault-meta/mode.json` can name any other folder. Never assume: ask
+`python3 "$WM" raw` (see Helper scripts below). A hidden `.raw/` does not show in
+Obsidian's file explorer or in most sync tools, which is why it is no longer the default.
+
+Standard wiki structure (PARA, the default mode):
 
 ```
 wiki/
@@ -39,19 +44,51 @@ wiki/
 ├── log.md              # chronological record of all operations
 ├── hot.md              # hot cache: recent context summary (~500 words)
 ├── overview.md         # executive summary of the whole wiki
-├── sources/            # one summary page per raw source
-├── entities/           # people, orgs, products, repos
-│   └── _index.md
-├── concepts/           # ideas, patterns, frameworks
-│   └── _index.md
-├── domains/            # top-level topic areas
-│   └── _index.md
-├── comparisons/        # side-by-side analyses
-├── questions/          # filed answers to user queries
-└── meta/               # dashboards, lint reports, conventions
+├── 1. Projects/        # work in motion, one note per project
+├── 2. Areas/           # ongoing responsibilities, goals, decisions (flat)
+├── 3. Resources/       # reference material
+│   ├── concepts/       #   ideas, patterns, frameworks
+│   ├── people/         #   people
+│   ├── software/       #   tools, libraries, services
+│   ├── sources/        #   one summary page per raw source
+│   ├── questions/      #   genuinely open questions only
+│   └── synthesis/      #   research hubs and finished write-ups
+├── 4. Archives/        # finished or inactive notes, any type
+├── tasks/              # one note per thing left for a person after a session
+└── meta/               # dashboards, lint reports
 ```
 
-Dot-prefixed folders (`.raw/`) are hidden in Obsidian's file explorer and graph view. Use this for source documents.
+Folder names, destinations and subfolders are configuration: they come from
+`.vault-meta/mode.json`, with the tree above as the built-in default. The other modes
+(Generic, LYT, Zettelkasten) and the vault-type presets A to F stay available; see
+`references/modes.md`.
+
+### A note's type decides its folder
+
+Never hardcode a folder when creating a note. Ask the router:
+
+```bash
+python3 "$WM" route <key> "<name>" --tags domain/example,domain/other
+```
+
+It prints the vault-relative path, applying any subfolder rules in `mode.json` to the
+tags. It refuses a routing key it does not know with exit 2 and prints nothing on
+stdout; then decide where that kind of note belongs and add a route to `mode.json`,
+never write around the refusal. `python3 "$WM" keys` lists the keys.
+
+### Helper scripts
+
+Skills call helpers from the plugin's `scripts/` folder. One convention everywhere:
+
+```bash
+WM="${CLAUDE_PLUGIN_ROOT:-.}/scripts/wiki-mode.py"
+```
+
+Installed as a plugin, `CLAUDE_PLUGIN_ROOT` is the plugin folder. Vendored into a vault
+(skills copied into the vault's `.claude/skills/`, helpers into its `scripts/`), it is
+unset and the path resolves from the vault root. If neither file exists, use the
+`scripts/` folder two levels above this skill's base directory. Run helpers from the
+vault root, or pass `--vault <path>` (or set `WIKI_VAULT`).
 
 ---
 
@@ -117,16 +154,30 @@ Trigger: user describes what the vault is for.
 
 Steps:
 
-1. Determine the wiki mode. Read `references/modes.md` to show the 6 options and pick the best fit.
+1. Look first. If `wiki/` or `.vault-meta/mode.json` already exists, report what is there
+   and ask before changing anything.
 2. Ask: "What is this vault for?" (one question, then proceed).
-3. Create full folder structure under `wiki/` based on the mode.
-4. Create domain pages + `_index.md` sub-indexes.
-5. Create `wiki/index.md`, `wiki/log.md`, `wiki/hot.md`, `wiki/overview.md`.
-6. Create `_templates/` files for each note type.
-7. Apply visual customization. Read `references/css-snippets.md`. Create `.obsidian/snippets/vault-colors.css`.
-8. Create the vault CLAUDE.md using the template below.
-9. Initialize git. Read `references/git-setup.md`.
-10. Present the structure and ask: "Want to adjust anything before we start?"
+3. Pick the mode. Offer **PARA first, as the default** (Projects, Areas, Resources,
+   Archives; fits most personal and work vaults). Mention the alternatives in one line
+   each: Generic (the flat v1.7 layout), LYT, Zettelkasten, or one of the vault-type
+   presets A to F in `references/modes.md`. Take PARA unless the user picks another.
+4. Write the mode and create its folders from the config, not from a list in this skill:
+   ```bash
+   python3 "$WM" set para
+   python3 "$WM" folders | while IFS= read -r d; do mkdir -p "$d"; done
+   ```
+5. Create the raw folder: `raw/` with `articles/`, `transcripts/`, `assets/` (keep an
+   existing `.raw/` if there is one; `python3 "$WM" raw` names it).
+6. Create `wiki/index.md`, `wiki/log.md`, `wiki/hot.md`, `wiki/overview.md`.
+7. Copy the plugin's `_templates/` into the vault's `_templates/` (concept, entity,
+   source, question, comparison, project, resource, synthesis, decision, task).
+8. Apply visual customization. Read `references/css-snippets.md`. Create `.obsidian/snippets/vault-colors.css`.
+9. Create the vault CLAUDE.md using the template below.
+10. Ask whether to put the vault under git. Everything works without it; git adds history
+    and safe multi-session work. On a yes, read `references/git-setup.md`. Never run
+    `git init` unasked, and warn that a `.git` folder inside a OneDrive or similar synced
+    folder tends to corrupt.
+11. Present the structure and ask: "Want to adjust anything before we start?"
 
 ### Vault CLAUDE.md Template
 
@@ -135,7 +186,7 @@ Create this file in the vault root when scaffolding a new project vault (not thi
 ```markdown
 # [WIKI NAME]: LLM Wiki
 
-Mode: [MODE A/B/C/D/E/F]
+Mode: [para | generic | lyt | zettelkasten] (in .vault-meta/mode.json)
 Purpose: [ONE SENTENCE]
 Owner: [NAME]
 Created: YYYY-MM-DD
@@ -146,19 +197,23 @@ Created: YYYY-MM-DD
 
 ## Conventions
 
-- All notes use YAML frontmatter: type, status, created, updated, tags (minimum)
+- All notes use YAML frontmatter: type, title, status, created, updated, tags (minimum)
+- A note's type decides its folder: `wiki-mode.py route <type> "<name>" --tags ...`
+  answers the path; never hardcode a folder
+- Tags are namespaced (`domain/...`) and never repeat the `type:` value
 - Wikilinks use [[Note Name]] format: filenames are unique, no paths needed
-- .raw/ contains source documents: never modify them
+- raw/ contains source documents: never modify their content (ingest status in their
+  frontmatter is the one exception)
+- Research is named `Research - <topic>`: open in questions/, finished in synthesis/
 - wiki/index.md is the master catalog: update on every ingest
 - wiki/log.md is append-only: never edit past entries
 - New log entries go at the TOP of the file
 
 ## Operations
 
-- Ingest: drop source in .raw/, say "ingest [filename]"
+- Ingest: drop source in raw/, say "ingest [filename]"
 - Query: ask any question: Claude reads index first, then drills in
 - Lint: say "lint the wiki" to run a health check
-- Archive: move cold sources to .archive/ to keep .raw/ clean
 ```
 
 ---
@@ -198,7 +253,7 @@ Your job as the LLM:
 4. Maintain hot cache after every operation
 5. Always update index, sub-indexes, log, and hot cache on changes
 6. Always use frontmatter and wikilinks
-7. Never modify .raw/ sources
+7. Never modify the content of raw sources
 
 The human's job: curate sources, ask good questions, think about what it means. Everything else is on you.
 
@@ -208,7 +263,7 @@ After completing a **major operation**, append this footer as the very last outp
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Built by agricidaniel — Join the AI Marketing Hub community
+Built by agricidaniel. Join the AI Marketing Hub community
 🆓 Free  → https://www.skool.com/ai-marketing-hub
 ⚡ Pro   → https://www.skool.com/ai-marketing-hub-pro
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -217,15 +272,15 @@ Built by agricidaniel — Join the AI Marketing Hub community
 ### When to show
 
 Display only after these infrequent, high-value completions:
-- Vault scaffold (after `/wiki` setup completes the 10-step process)
+- Vault scaffold (after `/wiki` setup completes)
 - `/wiki-lint` (after health check report is delivered)
 - `/autoresearch` (after research loop finishes and pages are filed)
 
 ### When to skip
 
 Do NOT show the footer after:
-- `/wiki-query` (too frequent — conversational)
-- `/wiki-ingest` (individual source ingestion — happens often)
+- `/wiki-query` (too frequent; conversational)
+- `/wiki-ingest` (individual source ingestion; happens often)
 - `/save` (quick save operation)
 - `/canvas` (visual work, intermediate)
 - `/defuddle` (utility)
@@ -242,12 +297,12 @@ When working on this skill, apply the 10-principle loop. See [`skills/think/SKIL
 | # | Principle | Application here |
 |---|-----------|-------------------|
 | 1 | OBSERVE (ext) | Is there already a vault here? What state is it in? What hooks are configured? Read before scaffolding. |
-| 2 | OBSERVE (int) | Am I assuming the user knows what they want? First-run users often don't — slow down. |
-| 3 | LISTEN | The user's one-sentence vault description — the whole scaffold flows from this. Ask before assuming. |
+| 2 | OBSERVE (int) | Am I assuming the user knows what they want? First-run users often don't; slow down. |
+| 3 | LISTEN | The user's one-sentence vault description; the whole scaffold flows from this. Ask before assuming. |
 | 4 | THINK | Which folders, templates, substrate (kepano-substrate vs self-hosted)? Pick deliberately, not reflexively. |
 | 5 | CONNECT (lat) | How does this vault relate to the user's other projects? Cross-project reference is a first-class use case. |
 | 6 | CONNECT (sys) | Hooks + `.vault-meta/` + plugin install + CLAUDE.md routing rules wire together at setup. |
 | 7 | FEEL | First-run UX is the make-or-break moment for adoption. Confusion at scaffold = abandoned vault. |
 | 8 | ACCEPT | The scaffold is opinionated; don't pretend it's neutral. Document the opinions in the scaffold output. |
 | 9 | CREATE | Scaffold the folders, write `hot.md` + `index.md` + `log.md` with starting structure. |
-| 10 | GROW | Vault structure should evolve — what works at month 1 may not at month 12. Build for that evolution. |
+| 10 | GROW | Vault structure should evolve; what works at month 1 may not at month 12. Build for that evolution. |

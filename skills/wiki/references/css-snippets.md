@@ -19,15 +19,16 @@ Create this file at `.obsidian/snippets/vault-colors.css` inside the vault:
   --wiki-7: #569cd6;
 }
 
-/* Folder colors in file explorer */
-.nav-folder-title[data-path^="wiki/domains"]     { color: var(--wiki-1); }
-.nav-folder-title[data-path^="wiki/entities"]    { color: var(--wiki-2); }
-.nav-folder-title[data-path^="wiki/concepts"]    { color: var(--wiki-3); }
-.nav-folder-title[data-path^="wiki/sources"]     { color: var(--wiki-4); }
-.nav-folder-title[data-path^="wiki/questions"]   { color: var(--wiki-5); }
-.nav-folder-title[data-path^="wiki/comparisons"] { color: var(--wiki-6); }
-.nav-folder-title[data-path^="wiki/meta"]        { color: var(--wiki-7); }
-.nav-folder-title[data-path=".raw"]              { color: #808080; opacity: 0.6; }
+/* Folder colors in file explorer (PARA defaults; adjust to the folders in .vault-meta/mode.json) */
+.nav-folder-title[data-path^="wiki/1. Projects"]                { color: var(--wiki-1); }
+.nav-folder-title[data-path^="wiki/2. Areas"]                   { color: var(--wiki-2); }
+.nav-folder-title[data-path^="wiki/3. Resources/concepts"]      { color: var(--wiki-3); }
+.nav-folder-title[data-path^="wiki/3. Resources/sources"]       { color: var(--wiki-4); }
+.nav-folder-title[data-path^="wiki/3. Resources/synthesis"]     { color: var(--wiki-5); }
+.nav-folder-title[data-path^="wiki/3. Resources/questions"]     { color: var(--wiki-6); }
+.nav-folder-title[data-path^="wiki/meta"]                       { color: var(--wiki-7); }
+.nav-folder-title[data-path="raw"],
+.nav-folder-title[data-path=".raw"]                             { color: #808080; opacity: 0.6; }
 
 /* Custom callouts */
 .callout[data-callout='contradiction'] {
@@ -62,12 +63,12 @@ Guide the user to set these in Graph View settings (click the settings icon in t
 
 | Query | Color |
 |-------|-------|
-| `path:wiki/domains` | Blue (`#4fc1ff`) |
-| `path:wiki/entities` | Purple (`#c586c0`) |
-| `path:wiki/concepts` | Yellow (`#dcdcaa`) |
-| `path:wiki/sources` | Orange (`#ce9178`) |
-| `path:wiki/questions` | Green (`#6a9955`) |
-| `path:.raw` | Gray (dimmed) |
+| `path:"wiki/1. Projects"` | Blue (`#4fc1ff`) |
+| `path:"wiki/2. Areas"` | Purple (`#c586c0`) |
+| `path:"wiki/3. Resources/concepts"` | Yellow (`#dcdcaa`) |
+| `path:"wiki/3. Resources/sources"` | Orange (`#ce9178`) |
+| `path:"wiki/3. Resources/synthesis"` | Green (`#6a9955`) |
+| `path:raw` | Gray (dimmed) |
 
 ---
 

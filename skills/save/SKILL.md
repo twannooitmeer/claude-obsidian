@@ -7,7 +7,7 @@ description: >
   Triggers on: "save this", "save that answer", "/save", "file this",
   "save to wiki", "save this session", "file this conversation", "keep this",
   "save this analysis", "add this to the wiki".
-allowed-tools: Read Write Edit Glob Grep
+allowed-tools: Read Write Edit Glob Grep Bash
 ---
 
 # save: File Conversations Into the Wiki
@@ -22,31 +22,35 @@ The wiki compounds. Save often.
 
 The session-note write itself follows the standard transport policy. Read `.vault-meta/transport.json` (auto-created by `bash scripts/detect-transport.sh`):
 
-- **cli** — `obsidian-cli write "$VAULT" "$NOTE" < session.md`; see [`skills/wiki-cli/SKILL.md`](../wiki-cli/SKILL.md)
-- **mcp-obsidian** / **mcpvault** — `mcp__obsidian-vault__write_note`
-- **filesystem** — Claude's `Write` tool with absolute path
+- **cli**: `obsidian-cli write "$VAULT" "$NOTE" < session.md`; see [`skills/wiki-cli/SKILL.md`](../wiki-cli/SKILL.md)
+- **mcp-obsidian** / **mcpvault**: `mcp__obsidian-vault__write_note`
+- **filesystem**: Claude's `Write` tool with absolute path
 
 Full decision tree: [`wiki/references/transport-fallback.md`](../../wiki/references/transport-fallback.md). Index/log/hot updates use the same transport.
 
 ---
 
-## Mode awareness (v1.8+)
+## Where the note goes
 
-Before creating the session note, consult the vault's methodology mode via `python3 scripts/wiki-mode.py route session "<topic-summary>"`. The router returns the vault-relative path:
+Never hardcode a folder. Pick the note type (table below), decide its tags, then ask the
+router:
 
-- **generic**: `wiki/sessions/<date>-<topic>.md` (v1.7 default)
-- **LYT**: `wiki/notes/<date>-<topic>.md` + update the relevant session/journal MOC
-- **PARA**: `wiki/projects/inbox/<date>-<topic>.md` (user reroutes to specific projects)
-- **Zettelkasten**: `wiki/<ID>-session-<topic>.md` (timestamped ID becomes the filename prefix)
+```bash
+WM="${CLAUDE_PLUGIN_ROOT:-.}/scripts/wiki-mode.py"   # convention: skills/wiki, "Helper scripts"
+NOTE_PATH=$(python3 "$WM" route synthesis "Why Notes Compound" --tags domain/pkm)
+# para (default): wiki/3. Resources/synthesis/Why Notes Compound.md
+```
 
-If `.vault-meta/mode.json` is absent, the router returns mode=generic paths. **Important global rule**: per global CLAUDE.md `/save` convention, sessions for cross-project work should still file to `~/Documents/Obsidian Vault/sessions/` rather than the project's wiki. The mode router applies when filing to the project's own wiki/, not when filing to the global personal vault.
+If it exits 2 the type has no route in this vault: ask the user where such notes belong and
+add a route to `.vault-meta/mode.json`, rather than writing around it. Mode follow-up: in LYT,
+link the note from a MOC; in Zettelkasten, set `id:` to the filename's ID.
 
 ## Concurrency (v1.7+)
 
 Session-note writes MUST be preceded by `wiki-lock acquire`:
 
 ```bash
-NOTE_PATH="wiki/questions/<slug>.md"   # or wiki/concepts/, wiki/meta/, etc.
+# NOTE_PATH comes from the router (see "Where the note goes")
 bash scripts/wiki-lock.sh acquire "$NOTE_PATH" || {
   echo "skipped: $NOTE_PATH currently locked by another writer"; exit 0
 }
@@ -62,29 +66,34 @@ See `skills/wiki-ingest/SKILL.md` §Concurrency for the full lock semantics.
 
 ## Note Type Decision
 
-Determine the best type from the conversation content:
+Determine the best type from the conversation content. The routing key is what you pass to
+`wiki-mode.py route`; the folder shown is the PARA default.
 
-| Type | Folder | Use when |
-|------|--------|---------|
-| synthesis | wiki/questions/ | Multi-step analysis, comparison, or answer to a specific question |
-| concept | wiki/concepts/ | Explaining or defining an idea, pattern, or framework |
-| source | wiki/sources/ | Summary of external material discussed in the session |
-| decision | wiki/meta/ | Architectural, project, or strategic decision that was made |
-| session | wiki/meta/ | Full session summary: captures everything discussed |
+| Type (`type:`) | Routing key | PARA folder | Use when |
+|---|---|---|---|
+| synthesis | `synthesis` | `3. Resources/synthesis/` | A finished analysis, comparison or answer |
+| synthesis | `research` | `3. Resources/synthesis/`, named `Research - <topic>` | A research hub that links to the pages it spawned |
+| question | `question` | `3. Resources/questions/`, named `Research - <topic>` | A question that is still genuinely open |
+| concept | `concept` | `3. Resources/concepts/` | Explaining or defining an idea, pattern or framework |
+| resource | `resource` | `3. Resources/` | A procedure, guide or checklist ("how to do X") |
+| source | `source` | `3. Resources/sources/` | Summary of external material discussed in the session |
+| decision | `decision` | `2. Areas/` | A decision that was made, with its reasoning |
+| project | `project` | `1. Projects/` | New work in motion (update the existing note if there is one) |
+| source | `session` | `3. Resources/sources/` | Full session summary: everything discussed |
 
-If the user specifies a type, use that. If not, pick the best fit based on the content. When in doubt, use `synthesis`.
-
----
+If the user specifies a type, use that. If not, pick the best fit. When in doubt, use
+`synthesis`. A question that the conversation answered is a synthesis, not a question: an
+open `Research - <topic>` in `questions/` moves to `synthesis/` once it is answered. When a
+saved hub spawned other pages in the same pass, add `"[[<hub title>]]"` to each of their
+`related:` so the hub is linked back.
 
 ## Save Workflow
 
 **Step 0: Decide the destination root.** Check in order:
 
 1. **User explicit override.** If the user said "save to this project's wiki" / "save to the personal vault" / a specific path, respect it.
-2. **Project CLAUDE.md or global `~/.claude/CLAUDE.md` `/save` rule.** If either declares a personal-vault destination (e.g., `~/Documents/Obsidian Vault/`), that is the destination ROOT. The Note Type table below describes paths relative to whichever root is active. Append the new note to `<root>/log/ingest-log.md` at the top, in the format that file already uses.
-3. **Default.** The project's own `wiki/` folder.
-
-The mode router (`python3 scripts/wiki-mode.py route session "<topic>"`) applies when filing into the project's own `wiki/`. When filing into a personal-vault root, use the canonical folders documented in that vault's CLAUDE.md (commonly `sessions/`, `concepts/`, `sources/`) — the mode router is NOT consulted for personal-vault writes by default. Filename sanitization (slug + safe_name) still applies regardless of root: strip path separators, NUL bytes, control chars, leading dots/hyphens.
+2. **A `/save` rule in the project's CLAUDE.md** that names another vault. That vault is the destination; run the router against it (`python3 "$WM" --vault <that vault> route ...`) so its own `mode.json` decides the folder.
+3. **Default.** The current vault.
 
 **Then continue the workflow:**
 
@@ -92,18 +101,18 @@ The mode router (`python3 scripts/wiki-mode.py route session "<topic>"`) applies
 2. **Ask** (if not already named): "What should I call this note?" Keep the name short and descriptive.
 3. **Determine** note type using the table above.
 4. **Extract** all relevant content from the conversation. Rewrite it in declarative present tense (not "the user asked" but the actual content itself).
-5. **Create** the note in `<destination-root>/<chosen-folder>/<title>.md` (per Step 0). Full frontmatter. If a note with the same path already exists, ASK before overwriting.
+5. **Create** the note at the path the router returned (per Step 0), from the matching `_templates/` file when one exists. Full frontmatter. If a note with the same path already exists, ASK before overwriting.
 6. **Collect links**: identify any wiki pages mentioned in the conversation. Add them to `related` in frontmatter.
 7. **Update** `wiki/index.md`. Add the new entry at the top of the relevant section.
 8. **Append** to `wiki/log.md`. New entry at the TOP:
    ```
    ## [YYYY-MM-DD] save | Note Title
    - Type: [note type]
-   - Location: wiki/[folder]/Note Title.md
+   - Location: [path the router returned]
    - From: conversation on [brief topic description]
    ```
 9. **Update** `wiki/hot.md` to reflect the new addition.
-10. **Confirm**: "Saved as [[Note Title]] in wiki/[folder]/."
+10. **Confirm**: "Saved as [[Note Title]] in [folder]."
 
 ---
 
@@ -111,19 +120,24 @@ The mode router (`python3 scripts/wiki-mode.py route session "<topic>"`) applies
 
 ```yaml
 ---
-type: <synthesis|concept|source|decision|session>
+type: <synthesis|question|concept|resource|source|decision|project>
 title: "Note Title"
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
 tags:
-  - <relevant-tag>
+  - domain/<topic>
 status: developing
 related:
   - "[[Any Wiki Page Mentioned]]"
 sources:
-  - "[[.raw/source-if-applicable.md]]"
+  - "[[Source Page If Applicable]]"
 ---
 ```
+
+Tags are namespaced (`domain/...`) and never repeat `type:`: no `synthesis` or `decision`
+tag. Reuse tags the vault already has. Status values: `seed`, `developing`, `active`,
+`mature`, `evergreen` for reference notes; `pending`, `resolved`, `rejected` for decisions
+and questions.
 
 For `question` type, add:
 ```yaml
@@ -133,8 +147,8 @@ answer_quality: solid
 
 For `decision` type, add:
 ```yaml
-decision_date: YYYY-MM-DD
-status: active
+date: YYYY-MM-DD
+status: resolved
 ```
 
 ---
@@ -179,9 +193,9 @@ When working on this skill, apply the 10-principle loop. See [`skills/think/SKIL
 | 2 | OBSERVE (int) | Am I in a save-everything mood? Some sessions don't have lasting insight; the Skip criteria exists for a reason. |
 | 3 | LISTEN | Did the user specify destination or type? Their explicit override comes first; defaults come second. |
 | 4 | THINK | Pick destination root (Step 0), then note type, then folder. Match path sanitization to destination convention. |
-| 5 | CONNECT (lat) | Does this content already have a wiki page? Update vs create matters — duplicates pollute the index. |
-| 6 | CONNECT (sys) | Index + log + hot cache + frontmatter relations all update together — atomicity matters. |
+| 5 | CONNECT (lat) | Does this content already have a wiki page? Update vs create matters; duplicates pollute the index. |
+| 6 | CONNECT (sys) | Index + log + hot cache + frontmatter relations all update together; atomicity matters. |
 | 7 | FEEL | Filename future-me can read cold; frontmatter that supports search. Avoid noise that drowns the signal. |
 | 8 | ACCEPT | Some sessions don't deserve saving. Honor the Skip criteria; don't archive everything. |
 | 9 | CREATE | Write the note, append to log at top, update index, refresh hot cache. |
-| 10 | GROW | Skipped saves are also signal — what threshold filtered them? Refine the type table over time. |
+| 10 | GROW | Skipped saves are also signal; what threshold filtered them? Refine the type table over time. |

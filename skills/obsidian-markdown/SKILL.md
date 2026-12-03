@@ -8,7 +8,7 @@ allowed-tools: Read Write Edit
 
 Reference this skill when writing any wiki page. Obsidian extends standard Markdown with wikilinks, embeds, callouts, and properties. Getting syntax wrong causes broken links, invisible callouts, or malformed frontmatter.
 
-**Substrate preference (v1.7+)**: This skill is a self-contained fallback. **Prefer `kepano/obsidian-skills`** (by Steph Ango, Obsidian CEO) as the authoritative substrate — its `obsidian-markdown` skill is the canonical Obsidian syntax reference for any Agent-Skills runtime. If you see an `obsidian-markdown` skill available without the `claude-obsidian:` namespace, that is kepano's version: use it. The reference below is provided so the plugin remains functional when kepano's marketplace is not installed. Install: `claude plugin marketplace add kepano/obsidian-skills`. Repo: [github.com/kepano/obsidian-skills](https://github.com/kepano/obsidian-skills).
+**Substrate preference (v1.7+)**: This skill is a self-contained fallback. **Prefer `kepano/obsidian-skills`** (by Steph Ango, Obsidian CEO) as the authoritative substrate; its `obsidian-markdown` skill is the canonical Obsidian syntax reference for any Agent-Skills runtime. If you see an `obsidian-markdown` skill available without the `claude-obsidian:` namespace, that is kepano's version: use it. The reference below is provided so the plugin remains functional when kepano's marketplace is not installed. Install: `claude plugin marketplace add kepano/obsidian-skills`. Repo: [github.com/kepano/obsidian-skills](https://github.com/kepano/obsidian-skills).
 
 ---
 
@@ -95,8 +95,8 @@ title: "Note Title"              # quoted if it contains special chars
 created: 2026-04-08              # date as YYYY-MM-DD (not ISO datetime)
 updated: 2026-04-08
 tags:
-  - tag-one                      # list items use - format
-  - tag-two
+  - domain/databases             # list items use - format; namespaced
+  - domain/databases/storage
 status: developing
 related:
   - "[[Other Note]]"             # wikilinks must be quoted in YAML
@@ -126,11 +126,19 @@ Two valid forms:
 In frontmatter:
 ```yaml
 tags:
-  - research
-  - ai/obsidian
+  - domain/cooking
+  - domain/cooking/baking
 ```
 
 Do not use `#` inside frontmatter tag lists. Just the tag name.
+
+Wiki convention for tags:
+- Namespaced: `domain/<topic>`, `domain/<topic>/<subtopic>`, `project/<name>`. Not a bare word.
+- A tag says what a note is about, never what it is: it never repeats `type:`. A
+  `type: concept` note has no `concept` tag, a `type: synthesis` no `research` tag.
+- Reuse the vault's existing tags; do not invent a namespace while writing a page.
+- Tags can steer the folder: subfolder rules in `.vault-meta/mode.json` read them when
+  `wiki-mode.py route` picks a path, so set tags before routing a new note.
 
 ---
 
@@ -240,10 +248,10 @@ When working on this skill, apply the 10-principle loop. See [`skills/think/SKIL
 |---|-----------|-------------------|
 | 1 | OBSERVE (ext) | Which syntax does the user need? (Wikilinks? Callouts? Embeds? Math? Mermaid?) |
 | 2 | OBSERVE (int) | Am I documenting Obsidian Flavored Markdown as I remember it or as it currently is? Check the spec. |
-| 3 | LISTEN | The user's source-of-confusion — what specific syntax did they get wrong? |
+| 3 | LISTEN | The user's source-of-confusion; what specific syntax did they get wrong? |
 | 4 | THINK | Minimal correct examples. "What NOT to do" is often as valuable as "what to do." |
 | 5 | CONNECT (lat) | How does OFM differ from CommonMark and GFM? The deltas are where users get confused. |
-| 6 | CONNECT (sys) | Substrate-defer to kepano/obsidian-skills when present — single source of truth, less drift. |
+| 6 | CONNECT (sys) | Substrate-defer to kepano/obsidian-skills when present; single source of truth, less drift. |
 | 7 | FEEL | A cheat sheet that's scannable in 30 seconds, not a wall of text. |
 | 8 | ACCEPT | Not every wikilink needs an alias; some syntax is genuinely optional. Don't over-prescribe. |
 | 9 | CREATE | Syntax reference, current to Obsidian X.Y. Include the gotchas section. |

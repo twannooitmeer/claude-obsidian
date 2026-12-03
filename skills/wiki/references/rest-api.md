@@ -12,6 +12,8 @@ KEY="your-api-key-here"
 
 ## Read a file
 
+Paths are the ones `wiki-mode.py route` returns (PARA defaults below), URL-encoded: a space is `%20`.
+
 ```bash
 curl -sk \
   -H "Authorization: Bearer $KEY" \
@@ -27,7 +29,7 @@ curl -sk -X PUT \
   -H "Authorization: Bearer $KEY" \
   -H "Content-Type: text/markdown" \
   --data-binary @local-file.md \
-  "$API/vault/wiki/entities/Name.md"
+  "$API/vault/wiki/3.%20Resources/people/Name.md"
 ```
 
 Or with inline content:
@@ -38,7 +40,7 @@ curl -sk -X PUT \
   --data "# Page Title
 
 Content here." \
-  "$API/vault/wiki/concepts/Name.md"
+  "$API/vault/wiki/3.%20Resources/concepts/Name.md"
 ```
 
 ---
@@ -65,7 +67,7 @@ curl -sk -X PATCH \
   -H "Target: status" \
   -H "Content-Type: application/json" \
   --data '"mature"' \
-  "$API/vault/wiki/concepts/Name.md"
+  "$API/vault/wiki/3.%20Resources/concepts/Name.md"
 ```
 
 ---
@@ -80,7 +82,7 @@ curl -sk -X PATCH \
   -H "Target: Connections" \
   -H "Content-Type: text/markdown" \
   --data "- [[New Page]]" \
-  "$API/vault/wiki/entities/Name.md"
+  "$API/vault/wiki/3.%20Resources/people/Name.md"
 ```
 
 ---
@@ -120,5 +122,5 @@ curl -sk \
 ```bash
 curl -sk \
   -H "Authorization: Bearer $KEY" \
-  "$API/vault/wiki/entities/"
+  "$API/vault/wiki/3.%20Resources/people/"
 ```

@@ -79,11 +79,11 @@ Optional additions:
 
 ## Web Clipper
 
-The Obsidian Web Clipper browser extension converts web articles to markdown and sends them to `.raw/` in one click.
+The Obsidian Web Clipper browser extension converts web articles to markdown and sends them to the vault's raw folder in one click.
 
 Install for Chrome, Firefox, or Safari from the Obsidian website.
 
-Set the default folder to `.raw/` in the extension settings.
+Set the default folder to `raw/articles` in the extension settings (or `.raw/articles` in an older vault that kept `.raw/`). A hidden dot-folder cannot be picked in some clippers and sync tools, which is one reason `raw/` is the default.
 
 ---
 

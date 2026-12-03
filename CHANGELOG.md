@@ -2,6 +2,22 @@
 
 All notable changes to claude-obsidian. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
 
+## [Unreleased] (lite: PARA as the standard)
+
+### Changed
+
+- **PARA is the default mode.** `scripts/wiki-mode.py` routes by routing key (usually the note's `type:`) and tags. Folder names, per-key destinations and ordered tag-to-subfolder rules come from `.vault-meta/mode.json`, with built-in PARA defaults (`wiki/1. Projects`, `2. Areas`, `3. Resources` with `concepts/ people/ software/ sources/ questions/ synthesis/`, `4. Archives`). An unknown key exits 2 instead of guessing. Generic, LYT and Zettelkasten use the same route tables and keep working; a v1 `mode.json` is still read; a vault with no `mode.json` but the old `wiki/concepts/` layout stays Generic. New commands: `keys`, `folders`, `raw`. The vault is `--vault`, `$WIKI_VAULT` or found from the current directory, so the script works installed as a plugin or vendored into a vault.
+- **`raw/` is the default raw folder.** `.raw/` is still recognised in an existing vault, and `raw_folder` in `mode.json` can name another. Every skill asks `wiki-mode.py raw`.
+- `/wiki` scaffolds PARA first, creates folders from `wiki-mode.py folders`, and asks before `git init`.
+- `wiki-ingest` cites the source from every page it builds and stamps ingest status into the raw file's frontmatter. `autoresearch` and `save` file research hubs as `Research - <topic>` (open in `questions/`, finished in `synthesis/`) and link them back from every page they spawn.
+- Tags are namespaced (`domain/...`) and never repeat `type:`; templates no longer seed type-echo tags.
+- `_templates/` gains project, resource, synthesis, decision and task.
+- `bin/setup-mode.sh` offers PARA first, works on the current directory's vault and seeds folders from config.
+
+### Ported
+
+- defuddle URL safety contract from upstream v2.0.0 (`6784d9e`): https only, credentials, private hosts and sensitive query parameters refused, cross-host redirects denied, `defuddle parse "$URL" --markdown`. `wiki-ingest`'s URL step checks it first.
+
 ## [1.9.2] - 2026-05-27 (prompt-cache hardening + path-handling robustness)
 
 Ports Anthropic prompt-caching best practices into the **one** place the plugin calls the Anthropic API directly: tier-1 contextual-prefix generation in `scripts/contextual-prefix.py`. Verified by full-repo sweep that `cache_control` and the Anthropic API surface exist nowhere else (incl. `claude-canvas/`). No change to retrieval output — API payload shape + observability only.

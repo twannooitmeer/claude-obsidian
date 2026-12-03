@@ -3,8 +3,7 @@ type: resource
 title: "{{title}}"
 topic: "{{topic}}"
 created: "{{date}}"
-tags:
-  - resource
+tags: []
 sources: []
 ---
 
@@ -16,7 +15,7 @@ sources: []
 
 ## Key content
 
-(The actual reference material — quotes, summaries, links, structured information.)
+(The actual reference material: quotes, summaries, links, structured information.)
 
 ## Sources
 

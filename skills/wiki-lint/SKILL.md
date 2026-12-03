@@ -17,9 +17,9 @@ Run lint after every 10-15 ingests, or weekly. Ask before auto-fixing anything. 
 
 Lint primarily reads, then writes a single report file. Both follow the standard transport policy. Read `.vault-meta/transport.json` (auto-created by `bash scripts/detect-transport.sh`):
 
-- **cli** — `obsidian-cli read "$VAULT" "$NOTE"` for individual reads; `obsidian-cli backlinks "$VAULT" "$NOTE"` natively handles backlink graph (avoids re-rolling it via Grep); see [`skills/wiki-cli/SKILL.md`](../wiki-cli/SKILL.md)
-- **mcp-obsidian** / **mcpvault** — `mcp__obsidian-vault__read_multiple_notes`, `list_all_tags`
-- **filesystem** — Claude's `Read`/`Glob`/`Grep` (final floor; current v1.6 behavior)
+- **cli**: `obsidian-cli read "$VAULT" "$NOTE"` for individual reads; `obsidian-cli backlinks "$VAULT" "$NOTE"` natively handles backlink graph (avoids re-rolling it via Grep); see [`skills/wiki-cli/SKILL.md`](../wiki-cli/SKILL.md)
+- **mcp-obsidian** / **mcpvault**: `mcp__obsidian-vault__read_multiple_notes`, `list_all_tags`
+- **filesystem**: Claude's `Read`/`Glob`/`Grep` (final floor; current v1.6 behavior)
 
 Full decision tree: [`wiki/references/transport-fallback.md`](../../wiki/references/transport-fallback.md). DragonScale Mechanism 3 tiling lint is a separate code path (Python script) and bypasses transport selection.
 
@@ -135,12 +135,12 @@ LIST FROM "wiki" WHERE status = "seed" SORT updated ASC
 
 ## Entities Missing Sources
 ```dataview
-LIST FROM "wiki/entities" WHERE !sources OR length(sources) = 0
+LIST FROM "wiki" WHERE type = "entity" AND (!sources OR length(sources) = 0)
 ```
 
 ## Open Questions
 ```dataview
-LIST FROM "wiki/questions" WHERE answer_quality = "draft" SORT created DESC
+LIST FROM "wiki" WHERE type = "question" AND status != "resolved" SORT created DESC
 ```
 ````
 
@@ -203,8 +203,8 @@ Before validating anything, classify the page:
 ### Validation checks (run in order)
 
 1. **Format check**: any page with `address:` set must match one of:
-   - `^c-[0-9]{6}$` — post-rollout creation address.
-   - `^l-[0-9]{6}$` — legacy-backfill address.
+   - `^c-[0-9]{6}$`: post-rollout creation address.
+   - `^l-[0-9]{6}$`: legacy-backfill address.
    - Pages under `wiki/folds/` use `fold_id`, not `address`; do not apply the `c-`/`l-` regex there.
 
 2. **Uniqueness check**: no two pages share the same address value. Report both paths.
@@ -215,7 +215,7 @@ Before validating anything, classify the page:
 
 5. **Legacy identification**: every page classified as "legacy" that LACKS an address is informational. The lint report lists them under "Pending backfill" with total count.
 
-6. **Address-map consistency** (`.raw/.manifest.json`): for every page path in `address_map`, the page must exist and its frontmatter `address` must match the mapping. Mismatches are errors (either a rename dropped the map update, or a manual edit diverged).
+6. **Address-map consistency** (`.manifest.json` in the raw folder: `raw/`, or `.raw/` in an older vault): for every page path in `address_map`, the page must exist and its frontmatter `address` must match the mapping. Mismatches are errors (either a rename dropped the map update, or a manual edit diverged).
 
 ### Lint posture summary
 
@@ -244,7 +244,7 @@ Lint only observes. Do NOT auto-assign missing addresses during lint. Assignment
 - [[Page A]] and [[Page B]] share address `c-000042`.
 - [[Post-Rollout Page]]: missing address. Page created 2026-04-25 (post-rollout); address required. Run wiki-ingest or manually run `./scripts/allocate-address.sh` and add to frontmatter.
 - [[Page Name]] has address `c-000100` but counter peek is `50`. Counter drift; run `./scripts/allocate-address.sh --rebuild`.
-- `.raw/.manifest.json` maps `wiki/foo.md` -> `c-000010` but page frontmatter has `c-000012`. Resolve mismatch.
+- The raw folder's `.manifest.json` maps `wiki/foo.md` -> `c-000010` but page frontmatter has `c-000012`. Resolve mismatch.
 
 ### Pending backfill (informational)
 - M legacy pages without addresses. See `.vault-meta/legacy-pages.txt` for the canonical legacy set, or filter by `created:` < 2026-04-23.
@@ -254,7 +254,7 @@ Lint only observes. Do NOT auto-assign missing addresses during lint. Assignment
 
 ## Semantic Tiling (DragonScale Mechanism 3 MVP, opt-in)
 
-**Opt-in feature.** Semantic tiling flags candidate duplicate *pages* (not just concept pages — see Scope below) using embedding cosine similarity. Local ollama only by default; remote endpoints require an explicit override flag.
+**Opt-in feature.** Semantic tiling flags candidate duplicate *pages* (not just concept pages; see Scope below) using embedding cosine similarity. Local ollama only by default; remote endpoints require an explicit override flag.
 
 ### Detection and delegation
 
@@ -308,7 +308,7 @@ If you place a real concept under `wiki/meta/` it will be excluded by path regar
 ### How the helper works
 
 - Computes one embedding per included page via the ollama `nomic-embed-text` model by default.
-- Caches embeddings at `.vault-meta/tiling-cache.json`, keyed on `sha256(model + body)` so model drift auto-invalidates. Frontmatter is not part of the hash or the embedding input — pure frontmatter edits (tag changes, status bumps) do not trigger recomputation.
+- Caches embeddings at `.vault-meta/tiling-cache.json`, keyed on `sha256(model + body)` so model drift auto-invalidates. Frontmatter is not part of the hash or the embedding input; pure frontmatter edits (tag changes, status bumps) do not trigger recomputation.
 - Orphans are GC'd: when a cached page path no longer exists on disk, its entry is dropped on save.
 - Concurrent-safe: exclusive flock on `.vault-meta/.tiling.lock` around cache I/O; per-PID temp file for atomic writes.
 
@@ -321,8 +321,8 @@ If you place a real concept under `wiki/meta/` it will be excluded by path regar
 
 | Band | Similarity | Report section |
 |---|---|---|
-| Error | `>= 0.90` | **Errors** — strong near-duplicate, likely the same concept |
-| Review | `0.80 - 0.90` | **Review** — possible tile overlap; human judgement needed |
+| Error | `>= 0.90` | **Errors**: strong near-duplicate, likely the same concept |
+| Review | `0.80 - 0.90` | **Review**: possible tile overlap; human judgement needed |
 | Pass | `< 0.80` | not emitted |
 
 **These values are conservative seeds, not literature-backed interpolation.** Published reference points: Sentence Transformers `community_detection` defaults to 0.75; Quora-duplicate calibrations land around 0.7715-0.8352 depending on objective. The 0.80 review floor is already stricter than at least one cited Quora optimum, so expect **false negatives** against those baselines. Reduce the review floor during calibration if you want more sensitivity.
@@ -387,7 +387,7 @@ When working on this skill, apply the 10-principle loop. See [`skills/think/SKIL
 | 3 | LISTEN | Did the user mention specific concerns this session? Prioritize those over generic checks. |
 | 4 | THINK | Which checks matter? Tier findings by severity (BLOCKER / HIGH / MEDIUM / LOW), not by ease of fix. |
 | 5 | CONNECT (lat) | Orphan + dead-link + frontmatter-gap patterns often co-occur. Cluster findings to expose root causes. |
-| 6 | CONNECT (sys) | Tiling-check + Dataview dashboards + canvas overview — multiple lint surfaces to integrate. |
+| 6 | CONNECT (sys) | Tiling-check + Dataview dashboards + canvas overview; multiple lint surfaces to integrate. |
 | 7 | FEEL | A lint report should empower, not shame. Actionable items beat exhaustive catalog. |
 | 8 | ACCEPT | Some lint findings are deliberate (orphan-by-design, intentional stub). Flag, don't force. |
 | 9 | CREATE | Lint report at `wiki/meta/lint-report-YYYY-MM-DD.md` with tiered findings. |

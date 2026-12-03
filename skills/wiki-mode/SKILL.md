@@ -1,214 +1,161 @@
 ---
 name: wiki-mode
-description: "Methodology modes for the Compound Vault. Lets the vault declare an organizational style (LYT / PARA / Zettelkasten / Generic) that wiki-ingest, save, and autoresearch consult before filing new pages. Reads `.vault-meta/mode.json`; defaults to `generic` (v1.6/v1.7 behavior) when absent. Per the May 2026 compass artifact, methodology support was priority gap 5 — no other Claude+Obsidian competitor ships it as a first-class skill. Triggers on: set vault mode, switch to PARA, use LYT, what's my vault mode, zettelkasten setup, wiki mode, methodology mode, change mode, configure mode."
+description: "Methodology modes for the vault: PARA (the default), Generic, LYT and Zettelkasten. Decides where every new page is filed: `scripts/wiki-mode.py route <type> \"<name>\" --tags ...` prints the path from `.vault-meta/mode.json` plus built-in PARA defaults, and refuses an unknown type with exit 2. wiki-ingest, save and autoresearch call it before filing. Triggers on: set vault mode, switch to PARA, use LYT, what's my vault mode, zettelkasten setup, wiki mode, methodology mode, change mode, configure mode, where does this note go, add a folder rule, route a note."
 allowed-tools: Read, Write, Bash
 ---
 
-# wiki-mode: Methodology Modes for the Compound Vault
+# wiki-mode: where new notes go
 
-The v1.6 + v1.7 vault structure was opinion-free — `wiki/sources/`, `wiki/entities/`, `wiki/concepts/`, and so on. That works for power-users with their own organizational instincts. It does NOT serve the large segment of Obsidian users who want a named methodology to follow.
+A vault declares a mode in `.vault-meta/mode.json`. Every skill that creates a page asks the
+router for the path instead of hardcoding a folder. **PARA is the default**: a vault with no
+`mode.json` routes PARA, except an older vault already laid out the Generic way
+(`wiki/concepts/` or `wiki/entities/` and no PARA folder), which keeps Generic.
 
-**v1.8 ships `wiki-mode` to close that gap.** A vault declares a mode (LYT, PARA, Zettelkasten, or Generic) in `.vault-meta/mode.json`; the other skills consult it before deciding where to file new pages. Mode = `generic` is the default and preserves v1.6/v1.7 behavior exactly.
+The vault's conventions are configuration, not code: folder names, the destination of each
+note type and tag-driven subfolders all live in `mode.json`. Anything it leaves out falls back
+to the built-in defaults.
 
-**Per May 2026 compass artifact**: This was priority gap 5 of the 5 identified. Ideaverse Pro 2.0 ($200 paid vault) ships LYT as an opinionated structure; no Claude+Obsidian competitor ships PARA / Zettelkasten / mode-aware routing as a first-class skill. v1.8 takes us from TIE → LEAD on the audit §9 methodology-support axis (5 of 7 axes #1).
-
----
-
-## The four modes
-
-### LYT (Linking Your Thinking — Nick Milo)
-
-**Philosophy:** notes link, folders don't. The organizational primitive is the **MOC** (Map of Content) — a hub note that links into a cluster of atomic notes. You never browse folders; you navigate by following links.
-
-**Filing convention:**
-- `wiki/mocs/<topic>-moc.md` — the MOC for a topic cluster
-- `wiki/notes/<atomic-note>.md` — flat list of atomic notes, named by their idea, all linked from at least one MOC
-
-**When to use:** mid-to-large knowledge bases (>100 notes), users who think in terms of conceptual clusters, knowledge graphs.
-
-### PARA (Tiago Forte)
-
-**Philosophy:** organize by **actionability**, not topic. Active work in Projects, ongoing responsibilities in Areas, reference material in Resources, completed/inactive in Archives.
-
-**Filing convention:**
-- `wiki/projects/<project-name>/<note>.md` — active projects with a deadline/outcome
-- `wiki/areas/<area-name>/<note>.md` — ongoing responsibilities (no deadline)
-- `wiki/resources/<topic>/<note>.md` — reference material, organized by topic
-- `wiki/archives/<year>/<note>.md` — completed projects, sunsetted areas
-
-**When to use:** workflow-heavy users, knowledge workers managing many projects, GTD-adjacent practitioners.
-
-### Zettelkasten (Niklas Luhmann's slip-box)
-
-**Philosophy:** atomic notes, unique IDs, dense bidirectional linking. No folders. Every note answers exactly one idea. Notes find each other by ID references.
-
-**Filing convention:**
-- `wiki/<YYYYMMDDHHMMSSffffff>-<slug>.md` — flat, timestamped IDs (20 digits = date + microseconds, collision-resistant)
-- Every note has `id:`, `parent_id:` (optional), `child_ids:` (optional) in frontmatter
-- No subdirectories; the wiki/ root is the whole vault
-
-**When to use:** academics, researchers, long-term thinkers building permanent knowledge artifacts. Highest discipline; smallest filing surface.
-
-### Generic (default — v1.7 behavior)
-
-**Filing convention:** preserves the v1.6/v1.7 default — `wiki/sources/`, `wiki/entities/`, `wiki/concepts/`, `wiki/<domain>/`. No opinion imposed.
-
-**When to use:** when you don't want to commit to a methodology, or you're migrating from v1.7 and want zero behavior change.
-
----
-
-## How to set the mode
+## The router
 
 ```bash
-bash bin/setup-mode.sh
+WM="${CLAUDE_PLUGIN_ROOT:-.}/scripts/wiki-mode.py"   # see "Helper scripts" in skills/wiki
+python3 "$WM" route <key> "<name>" --tags domain/example,topic/other
 ```
 
-Interactive prompt: pick one of the 4 modes. Writes `.vault-meta/mode.json`. Optionally seeds template folders (LYT `mocs/`, PARA `projects/areas/resources/archives/`).
+- Prints one vault-relative path and exits 0.
+- An unknown key exits **2** with nothing on stdout and the known keys on stderr. Do not
+  write around it. Decide where that kind of note belongs and add a route to `mode.json`.
+- When a route has subfolder rules and none matched, it uses the route's fallback and says
+  so on stderr. Read the answer; add a tag or a rule when the note belongs elsewhere.
 
-To check the current mode programmatically:
+Other commands: `keys` (routing keys of the mode), `folders` (folders a new vault starts
+with), `raw` (the raw source folder), `get`, `set <mode>`, `config` (effective config as
+JSON), `id` (Zettelkasten ID), `templates`. `route --mode <m>` previews another mode without
+writing anything. All of them take `--vault <path>` or `$WIKI_VAULT`; by default the vault is
+the nearest folder at or above the current one that has `.vault-meta/` or `wiki/`.
 
-```bash
-cat .vault-meta/mode.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["mode"])'
-```
+A **routing key** is a destination selector. It is usually the note's `type:` (`project`,
+`concept`, `synthesis` ...), but `session` and `research` are keys without a frontmatter
+type of that name: `research` files a `type: synthesis` hub, `session` a `type: source`.
 
-To switch modes later: re-run `setup-mode.sh`. Existing files are NOT auto-migrated; the new mode only affects newly-filed pages from that point. Migration is a manual operation (see [migration section](#migration-between-modes) below).
+## PARA defaults
 
----
+| Key | Path |
+|---|---|
+| `project` | `wiki/1. Projects/<Name>.md` |
+| `area`, `domain`, `goal`, `decision` | `wiki/2. Areas/<Name>.md` (flat) |
+| `concept` | `wiki/3. Resources/concepts/<Name>.md` |
+| `entity` | `wiki/3. Resources/people/` for `person`/`people`/`contact` tags, `software/` for `tool`/`software`/`app`/`library`/`framework`/`service`/`product`, else `incoming/` |
+| `resource` | `wiki/3. Resources/<Name>.md` (a procedure, guide or checklist) |
+| `source`, `session` | `wiki/3. Resources/sources/<slug>.md` |
+| `synthesis`, `comparison` | `wiki/3. Resources/synthesis/<Name>.md` |
+| `research` | `wiki/3. Resources/synthesis/Research - <Name>.md` |
+| `question` | `wiki/3. Resources/questions/Research - <Name>.md` |
+| `archive` | `wiki/4. Archives/<Name>.md` |
+| `task` | `wiki/tasks/<Name>.md` |
 
-## Mode config schema (`.vault-meta/mode.json`)
+Names keep case and spaces; characters that a filename on Windows or in Obsidian cannot hold
+(`/ \ : * ? " < > |`) are removed, so `Research: X` becomes `Research X`. Use a hyphen:
+`Research - X`.
+
+### Research notes
+
+`Research - <topic>` lives in one of two places, and the difference is the point:
+
+- `questions/`: the question is still open (`type: question`).
+- `synthesis/`: the write-up is finished (`type: synthesis`). It is a hub: the reasoning,
+  the contradictions and the conclusion, linking out to the pages it spawned. Every page it
+  spawned lists `"[[Research - <topic>]]"` in its `related:`.
+
+An answered question moves from the first folder to the second.
+
+## Configuring (`.vault-meta/mode.json`)
+
+Every field is optional; only what differs from the defaults needs to be there.
 
 ```json
 {
-  "schema_version": 1,
-  "mode": "lyt|para|zettelkasten|generic",
-  "configured_at": "ISO-8601 timestamp",
+  "schema_version": 2,
+  "mode": "para",
+  "raw_folder": "raw",
   "config": {
-    "lyt": {
-      "moc_folder": "wiki/mocs/",
-      "notes_folder": "wiki/notes/"
-    },
     "para": {
-      "projects_folder": "wiki/projects/",
-      "areas_folder": "wiki/areas/",
-      "resources_folder": "wiki/resources/",
-      "archives_folder": "wiki/archives/"
-    },
-    "zettelkasten": {
-      "id_format": "YYYYMMDDHHMMSSffffff",
-      "no_folders": true,
-      "root_folder": "wiki/"
-    },
-    "generic": {
-      "sources_folder": "wiki/sources/",
-      "entities_folder": "wiki/entities/",
-      "concepts_folder": "wiki/concepts/",
-      "sessions_folder": "wiki/sessions/"
+      "folders": {"projects": "wiki/1. Projects", "resources": "wiki/3. Resources"},
+      "routes": {
+        "project": {"subfolders": [
+          {"folder": "work", "tags": ["domain/work"]},
+          {"folder": "home", "tags": ["domain/home", "domain/family"]}
+        ]},
+        "concept": {"subfolders": [
+          {"folder": "failure-patterns", "tags": ["pattern/failure"]}
+        ]},
+        "recipe": {"folder": "{resources}/recipes"},
+        "goal": null
+      }
     }
   }
 }
 ```
 
-The `config` block always includes ALL four modes; the active one is named by `mode`. This lets you switch modes without losing custom folder overrides.
+- `folders` names the top-level folders; a route's `folder` uses them as `{projects}`,
+  `{areas}`, `{resources}`, `{archives}`, `{tasks}` (Generic: `{wiki}`; LYT: `{notes}`,
+  `{mocs}`; Zettelkasten: `{root}`).
+- A route is `folder`, `name` (`title` keeps case and spaces, the default; `slug`
+  hyphenates), `prefix` (added unless present), `subfolders`, `fallback`.
+- `subfolders` is an ordered list; the **first rule** whose tags match wins. A rule tag
+  matches a note tag that equals it or sits beneath it: `domain/home` matches
+  `domain/home/garden`, not `domain/homework`. Put the more specific rule first.
+- A route in `mode.json` updates the built-in one field by field; `null` removes a key.
+- `raw_folder` names the raw source folder. Without it the router answers `raw` if that
+  folder exists, else `.raw` if that exists, else `raw`.
+- The v1.8 keys (`projects_folder`, `concepts_folder` ...) are still read.
 
----
+`set` rewrites `mode` and keeps everything else in the file.
 
-## How other skills consume the mode
+## Other modes
 
-The integration layer is in three skills:
+- **Generic**: the v1.7 layout, `wiki/sources/`, `entities/`, `concepts/`, `sessions/`,
+  `questions/`, `comparisons/`. The vault-type presets A to F in
+  `skills/wiki/references/modes.md` are Generic plus routes.
+- **LYT** (Linking Your Thinking): atomic notes flat in `wiki/notes/`, maps of content in
+  `wiki/mocs/` (key `moc`). Add each new note to at least one MOC.
+- **Zettelkasten**: flat under `wiki/`, each file prefixed with a 20-digit UTC timestamp ID.
 
-- `skills/wiki-ingest/SKILL.md` — "## Mode awareness (v1.8+)" section
-- `skills/save/SKILL.md` — "## Mode awareness (v1.8+)" section
-- `skills/autoresearch/SKILL.md` — "## Mode awareness (v1.8+)" section
+## Setting the mode
 
-Each consults `.vault-meta/mode.json` (via `cat` or direct Read). If absent → mode = generic, behavior unchanged. If present and mode != generic, route per the mode's config.
+```bash
+bash "${CLAUDE_PLUGIN_ROOT:-.}/bin/setup-mode.sh"            # interactive, PARA first
+bash "${CLAUDE_PLUGIN_ROOT:-.}/bin/setup-mode.sh" --mode para --no-seed
+```
 
-The routing table:
+Run from the vault root (or set `WIKI_VAULT`). It writes `mode.json` and can create the
+mode's folders from `wiki-mode.py folders`.
 
-| Content type | Generic | LYT | PARA | Zettelkasten |
-|---|---|---|---|---|
-| New source ingest | `wiki/sources/foo.md` | `wiki/notes/foo.md` + add to topic MOC | `wiki/resources/<topic>/foo.md` | `wiki/<ID>-foo.md` |
-| New entity | `wiki/entities/<Name>.md` | `wiki/notes/<Name>.md` + entity MOC | `wiki/resources/people/<Name>.md` | `wiki/<ID>-<name>.md` |
-| New concept | `wiki/concepts/<Name>.md` | `wiki/notes/<Name>.md` + concept MOC | `wiki/resources/concepts/<Name>.md` | `wiki/<ID>-<name>.md` |
-| Session note (`/save`) | `wiki/sessions/<date>-<topic>.md` | `wiki/notes/<date>-<topic>.md` + session MOC | `wiki/projects/<project>/<date>-<topic>.md` | `wiki/<ID>-session-<topic>.md` |
-| Research output (`/autoresearch`) | `wiki/concepts/<topic>.md` | `wiki/notes/<topic>.md` + topic MOC | `wiki/resources/<topic>/<topic>.md` | `wiki/<ID>-<topic>.md` |
-
----
+Switching modes does not move existing files; only new pages follow the new mode. Move old
+pages by hand (or `git mv`) when it is worth it; wikilinks are name-only, so moves do not
+break links.
 
 ## Templates
 
-Per-mode templates live at `skills/wiki-mode/templates/`:
-
-- [`lyt/moc-template.md`](templates/lyt/moc-template.md) — MOC scaffolding
-- [`lyt/atomic-template.md`](templates/lyt/atomic-template.md) — atomic note linking into MOCs
-- [`para/project-template.md`](templates/para/project-template.md) — project with status + deadline + next-action
-- [`para/area-template.md`](templates/para/area-template.md) — ongoing responsibility
-- [`para/resource-template.md`](templates/para/resource-template.md) — reference material
-- [`zettel/atomic-template.md`](templates/zettel/atomic-template.md) — atomic claim + parent/child IDs
-
-Skills that file new pages consult the template matching the (mode, content-type) pair as a structural starting point. Templates are SUGGESTIONS; the skill's own content logic always wins.
-
----
-
-## Migration between modes
-
-Switching modes does NOT auto-migrate existing files. Manual migration:
-
-1. Set new mode: `bash bin/setup-mode.sh`
-2. Existing files remain in their original locations and continue to work
-3. New files file per the new mode
-4. (Optional) Manually move existing files to the new structure using your file manager or `git mv`
-
-Why no auto-migration: the wiki contains your thinking. Auto-rewriting paths could break wikilinks, lose data, or surprise you. Manual migration forces explicit decisions about what fits the new methodology vs what stays in its current home.
-
-For LYT specifically: after switching to LYT, run `lint the wiki` (skill: wiki-lint) to identify orphan pages that would benefit from MOC inclusion.
-
----
-
-## Feature gating
-
-This skill is universally available in v1.8+. No `bin/setup-*.sh` required for the skill itself — only for explicitly setting a non-default mode. Skills that consume the mode check for `.vault-meta/mode.json`; absence = generic.
-
-```bash
-# Detection idiom for consumers:
-if [ -f .vault-meta/mode.json ]; then
-  MODE=$(python3 -c 'import json; print(json.load(open(".vault-meta/mode.json"))["mode"])')
-else
-  MODE="generic"
-fi
-```
-
----
-
-## Why v1.8 ships this, not v2.0+
-
-Per audit §9: methodology support is the cheapest axis to lead. Nobody else ships it. The implementation is mostly conventions + routing + templates; no new infrastructure, no new dependencies. It's the highest-ROI release in the roadmap before the bigger v2.0 (derive) + v2.5 (GUI) work.
-
-After v1.8: claude-obsidian leads on 5 of 7 axes per compass artifact. The remaining 2 (GUI ergonomics, derivative outputs) are major releases by themselves.
-
----
-
-## Cross-reference
-
-- [`docs/methodology-modes-guide.md`](../../docs/methodology-modes-guide.md) — narrative guide, when-to-use-which decision tree
-- [`wiki/references/methodology-modes.md`](../../wiki/references/methodology-modes.md) — short decision tree
-- [`docs/compound-vault-guide.md`](../../docs/compound-vault-guide.md) — v1.7 omnibus (v1.8 builds on this)
-- v1.7.0 audit §9 axis 6 (methodology TIE → LEAD): [`docs/audits/v1.7.0-audit-2026-05-17.md`](../../docs/audits/v1.7.0-audit-2026-05-17.md)
-
----
+`_templates/` holds one template per note type (concept, entity, source, question,
+comparison, project, resource, synthesis, decision, task). Mode-specific variants live in
+`skills/wiki-mode/templates/` (`lyt/`, `para/`, `zettel/`). Templates seed structure; the
+skill's content logic decides what goes in. Templates leave `tags: []`: tags are namespaced
+(`domain/...`) and never repeat `type:`.
 
 ## How to think (10-principle mapping)
 
-When working on this skill, apply the 10-principle loop. See [`skills/think/SKILL.md`](../think/SKILL.md) for the canonical framework.
+See [`skills/think/SKILL.md`](../think/SKILL.md) for the framework.
 
 | # | Principle | Application here |
 |---|-----------|-------------------|
-| 1 | OBSERVE (ext) | Read `.vault-meta/mode.json` to know which mode is active before routing anything. |
-| 2 | OBSERVE (int) | Audit the assumption that mode=generic is the default — the user may be on LYT/PARA/Zettelkasten. |
-| 3 | LISTEN | The mode is the user's organizational instinct, not yours. Respect what they configured. |
-| 4 | THINK | Apply the mode-specific routing rule to the content type at hand (source / entity / concept / session / research). |
-| 5 | CONNECT (lat) | This skill's `safe_name` is the canonical sanitizer — wiki-ingest, save, autoresearch all funnel through here. |
-| 6 | CONNECT (sys) | Three consumer skills depend on `route` output; consistency across consumers is the v1.8 contract. |
-| 7 | FEEL | Does the routed path feel right to the user? `wiki/notes/Foo.md` (LYT) means something different from `wiki/concepts/Foo.md` (generic). |
-| 8 | ACCEPT | Mode choice is the user's call. Accept that PARA users will sometimes want to override the auto-route. |
-| 9 | CREATE | Return the routed path string — a single safe filesystem location. |
-| 10 | GROW | When modes change mid-vault, surface the migration cost honestly; existing pages do NOT auto-migrate. |
+| 1 | OBSERVE (ext) | Run `wiki-mode.py config` before changing routing; know what the vault already does. |
+| 2 | OBSERVE (int) | Do not assume the folder; the router answers, the skill does not guess. |
+| 3 | LISTEN | The mode and its rules are the user's organisation, not yours. |
+| 4 | THINK | Is this note a project, a concept, a procedure? The type picks the folder. |
+| 5 | CONNECT (lat) | Ingest, save and autoresearch all route through the same script. |
+| 6 | CONNECT (sys) | A rule added to `mode.json` changes every consumer at once; check `folders` after. |
+| 7 | FEEL | A note in the wrong folder is found by nobody. Read the router's answer. |
+| 8 | ACCEPT | When the router refuses, the vocabulary needs a decision; do not route around it. |
+| 9 | CREATE | Return one path; create the note from the matching template. |
+| 10 | GROW | Add subfolder rules as clusters appear; switching modes never auto-migrates. |
