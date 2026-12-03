@@ -27,6 +27,9 @@ python3 "$WM" route <key> "<name>" --tags domain/example,topic/other
   write around it. Decide where that kind of note belongs and add a route to `mode.json`.
 - When a route has subfolder rules and none matched, it uses the route's fallback and says
   so on stderr. Read the answer; add a tag or a rule when the note belongs elsewhere.
+- When a `subfolder_from` rule matched but found no folder to use (`missing: parent`), it
+  answers the rule's folder and warns on stderr that the note still needs a subfolder:
+  pick an existing one, create a new one, or add the tag that names it.
 
 Other commands: `keys` (routing keys of the mode), `folders` (folders a new vault starts
 with), `raw` (the raw source folder), `get`, `set <mode>`, `config` (effective config as
@@ -101,10 +104,22 @@ Every field is optional; only what differs from the defaults needs to be there.
   `{areas}`, `{resources}`, `{archives}`, `{tasks}` (Generic: `{wiki}`; LYT: `{notes}`,
   `{mocs}`; Zettelkasten: `{root}`).
 - A route is `folder`, `name` (`title` keeps case and spaces, the default; `slug`
-  hyphenates), `prefix` (added unless present), `subfolders`, `fallback`.
-- `subfolders` is an ordered list; the **first rule** whose tags match wins. A rule tag
+  hyphenates and keeps case; `slug-lower` hyphenates and lowercases), `prefix` (added
+  unless present), `subfolders`, `fallback`.
+- `subfolders` is an ordered list; the **first rule** that matches wins. A rule tag
   matches a note tag that equals it or sits beneath it: `domain/home` matches
-  `domain/home/garden`, not `domain/homework`. Put the more specific rule first.
+  `domain/home/garden`, not `domain/homework`. Written `=client`, it matches the tag
+  `client` only, not `client/acme`. Put the more specific rule first.
+- A rule's `tags` needs **any** one of them; its `all` needs **every** one
+  (`{"folder": "work", "all": ["domain/work", "client"]}`). With both, both must hold.
+- `subfolder_from` takes the subfolder from a tag namespace: with
+  `{"folder": "work", "tags": ["domain/work"], "subfolder_from": "client"}` a note tagged
+  `client/acme` goes to `work/acme/`. `aliases` maps a tag value to a folder name
+  (`{"acme-holding": "acme"}`). The router never creates folders, so `missing` says what
+  happens when the derived folder does not exist yet: `parent` (the default) files the
+  note in the rule's folder and warns on stderr (exit 0) that the folder is meant to
+  hold subfolders; `skip` lets the next rule try; `use` answers the absent folder anyway.
+  With several namespace tags, the first in sorted order that can be used wins.
 - A route in `mode.json` updates the built-in one field by field; `null` removes a key.
 - `raw_folder` names the raw source folder. Without it the router answers `raw` if that
   folder exists, else `.raw` if that exists, else `raw`.
@@ -139,7 +154,9 @@ break links.
 
 `_templates/` holds one template per note type (concept, entity, source, question,
 comparison, project, resource, synthesis, decision, task). Mode-specific variants live in
-`skills/wiki-mode/templates/` (`lyt/`, `para/`, `zettel/`). Templates seed structure; the
+`skills/wiki-mode/templates/` (`lyt/`, `para/`, `zettel/`); `wiki-mode.py templates` lists
+them, and also finds them under `.claude/skills/wiki-mode/templates/` when the skills are
+vendored into a vault instead of installed as a plugin. Templates seed structure; the
 skill's content logic decides what goes in. Templates leave `tags: []`: tags are namespaced
 (`domain/...`) and never repeat `type:`.
 
