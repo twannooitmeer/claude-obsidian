@@ -57,7 +57,7 @@ class Vault:
 
     def run(self, *args):
         p = subprocess.run([sys.executable, SCRIPT, "--vault", self.root, "--json"] + list(args),
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         data = json.loads(p.stdout) if p.stdout.strip() else {}
         return p.returncode, data
 
@@ -96,18 +96,18 @@ class TestClean(DoctorCase):
     def test_text_output_and_exit_code(self):
         self.v.write("wiki/3. Resources/concepts/Alpha.md", note(status="bogus"))
         p = subprocess.run([sys.executable, SCRIPT, "--vault", self.v.root],
-                           stdout=subprocess.PIPE, universal_newlines=True)
+                           stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
         self.assertEqual(p.returncode, 1)
         self.assertIn("[status]", p.stdout)
         self.assertIn("Alpha.md", p.stdout)
 
     def test_list_checks_and_unknown_check(self):
         p = subprocess.run([sys.executable, SCRIPT, "--list-checks"], stdout=subprocess.PIPE,
-                           universal_newlines=True)
+                           encoding="utf-8", errors="replace")
         self.assertEqual(p.returncode, 0)
         self.assertIn("orphan", p.stdout)
         p = subprocess.run([sys.executable, SCRIPT, "--vault", self.v.root, "--check", "nope"],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         self.assertEqual(p.returncode, 2)
 
     def test_crlf_notes_parse(self):

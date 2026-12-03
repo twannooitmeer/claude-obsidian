@@ -91,13 +91,13 @@ class WikiLockTestCase(unittest.TestCase):
         env = dict(os.environ, PATH=self.bin, WIKI_LOCK_VAULT=self.vault)
         return subprocess.run([BASH, SCRIPT] + list(args), env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, timeout=30)
+                              encoding="utf-8", errors="replace", timeout=30)
 
     def lock_via_bash(self, snippet, *args):
         env = dict(os.environ, PATH=self.bin, WIKI_LOCK_VAULT=self.vault)
         return subprocess.run([BASH, "-c", snippet, SCRIPT] + list(args), env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, timeout=30)
+                              encoding="utf-8", errors="replace", timeout=30)
 
     def hold_meta_lock(self):
         """Take the meta-lock from this process, as a concurrent command would."""
@@ -280,7 +280,7 @@ class TestCommands(WikiLockTestCase):
         env.pop("WIKI_LOCK_VAULT", None)
         r = subprocess.run([BASH, SCRIPT, "acquire", PAGE], env=env, cwd=self.vault,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           universal_newlines=True, timeout=30)
+                           encoding="utf-8", errors="replace", timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(os.path.isfile(lockfile_for(self.vault, PAGE)))
 
