@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Tests for scripts/device-profile.py.
+
+    python3 tests/test_device_profile.py
+
+Stdlib only, Python 3.8 or later. Everything runs in a temp vault with invented names.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(REPO, "scripts", "device-profile.py")
+TOOL = os.path.join(REPO, "bin", "vault-search")
+
+spec = importlib.util.spec_from_file_location("device_profile", SCRIPT)
+dp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dp)
+
+HOT = ("---\ntype: meta\n---\n# Hot\n\n## Work Threads\n\nDock order open.\n\n"
+       "### Detail\n\nUnder work.\n\n## Personal Threads\n\nPension question.\n\n"
+       "### Sub\n\nAlso hidden.\n\n## Last Updated\n\n2026-01-01\n")
+CONFIG = {
+    "machines": {"work-laptop": "work"},
+    "profiles": {"work": {
+        "description": "Work device.",
+        "hide_tags": ["domain/personal"],
+        "hide_folders": ["wiki/people/"],
+        "hide_hot_sections": ["Personal Threads"],
+    }},
+}
+
+
+class Vault(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="device-profile-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        os.makedirs(os.path.join(self.root, "wiki"))
+        os.makedirs(os.path.join(self.root, ".vault-meta"))
+        with open(os.path.join(self.root, "wiki", "hot.md"), "w", newline="\n") as fh:
+            fh.write(HOT)
+        self.write_config(CONFIG)
+
+    def write_config(self, data):
+        with open(os.path.join(self.root, ".vault-meta", "device-profiles.json"), "w") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+
+    def run_script(self, *argv, **env):
+        e = dict(os.environ)
+        e.update(env)
+        return subprocess.run([sys.executable, SCRIPT, "--root", self.root] + list(argv),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, env=e)
+
+
+class TestRules(Vault):
+    def profile(self):
+        return dp.load(self.root, "work-laptop")
+
+    def test_tag_prefix(self):
+        p = self.profile()
+        self.assertTrue(p.hides("wiki/a.md", ["domain/personal"]))
+        self.assertTrue(p.hides("wiki/a.md", ["domain/personal/health"]))
+        self.assertTrue(p.hides("wiki/a.md", ["#Domain/Personal"]))
+        self.assertFalse(p.hides("wiki/a.md", ["domain/personally"]))
+        self.assertFalse(p.hides("wiki/a.md", ["domain/work"]))
+
+    def test_folder_prefix(self):
+        p = self.profile()
+        self.assertTrue(p.hides("wiki/people/Aunt Marie.md", []))
+        self.assertTrue(p.hides("wiki\\people\\Aunt Marie.md", []))
+        self.assertFalse(p.hides("wiki/peoples/x.md", []))
+        self.assertFalse(p.hides("raw/wiki/people/x.md", []))
+
+    def test_hostname_lookup_ignores_case_and_unknown_devices_have_none(self):
+        self.assertIsNotNone(dp.load(self.root, "WORK-Laptop"))
+        self.assertIsNone(dp.load(self.root, "home-desktop"))
+
+    def test_no_file_means_no_profile(self):
+        os.remove(os.path.join(self.root, ".vault-meta", "device-profiles.json"))
+        self.assertIsNone(dp.load(self.root, "work-laptop"))
+
+    def test_undefined_profile_and_bad_json_raise(self):
+        self.write_config({"machines": {"work-laptop": "nope"}, "profiles": {}})
+        with self.assertRaises(dp.ProfileError):
+            dp.load(self.root, "work-laptop")
+        self.write_config("{oops")
+        with self.assertRaises(dp.ProfileError):
+            dp.load(self.root, "work-laptop")
+
+    def test_strip_hot_removes_the_section_and_its_subsections_only(self):
+        out = self.profile().strip_hot(HOT)
+        self.assertIn("Dock order open.", out)
+        self.assertIn("Under work.", out)
+        self.assertIn("2026-01-01", out)
+        self.assertNotIn("Pension", out)
+        self.assertNotIn("Also hidden", out)
+
+
+class TestCommands(Vault):
+    def test_session_start_filters_for_a_listed_device(self):
+        r = self.run_script("session-start", VAULT_DEVICE_NAME="work-laptop")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Device profile: work (work-laptop)", r.stdout)
+        self.assertNotIn("Pension", r.stdout)
+        self.assertIn("Dock order open.", r.stdout)
+
+    def test_session_start_prints_the_file_unchanged_for_an_unlisted_device(self):
+        r = self.run_script("session-start", VAULT_DEVICE_NAME="home-desktop")
+        self.assertEqual(r.stdout, HOT)
+
+    def test_session_start_fails_closed_on_a_broken_file(self):
+        self.write_config("{oops")
+        r = self.run_script("session-start", VAULT_DEVICE_NAME="work-laptop")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("hot cache not loaded", r.stdout)
+        self.assertNotIn("Dock order", r.stdout)
+
+    def test_show(self):
+        r = self.run_script(VAULT_DEVICE_NAME="work-laptop")
+        self.assertIn("profile work", r.stdout)
+        self.assertIn("domain/personal", r.stdout)
+        r = self.run_script(VAULT_DEVICE_NAME="home-desktop")
+        self.assertIn("no device profile", r.stdout)
+
+    def test_assign_and_unassign_round_trip(self):
+        r = self.run_script("assign", "work", "--host", "second-laptop")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNotNone(dp.load(self.root, "second-laptop"))
+        self.assertEqual(self.run_script("unassign", "--host", "second-laptop").returncode, 0)
+        self.assertIsNone(dp.load(self.root, "second-laptop"))
+        self.assertIsNotNone(dp.load(self.root, "work-laptop"))
+
+    def test_assign_refuses_an_undefined_profile(self):
+        self.assertEqual(self.run_script("assign", "nope", "--host", "x").returncode, 2)
+
+
+class TestAgreementWithSearch(Vault):
+    """bin/vault-search repeats the hiding rules; both must agree."""
+
+    def test_same_notes_hidden(self):
+        loader = importlib.machinery.SourceFileLoader("vault_search_x", TOOL)
+        vs_spec = importlib.util.spec_from_loader("vault_search_x", loader)
+        vs = importlib.util.module_from_spec(vs_spec)
+        loader.exec_module(vs)
+        notes = {
+            "wiki/a.md": "---\ntags:\n  - domain/personal/health\n---\n# A\n\ntext\n",
+            "wiki/b.md": "---\ntags:\n  - domain/work\n---\n# B\n\ntext\n",
+            "wiki/people/c.md": "# C\n\ntext\n",
+            "wiki/peoples/d.md": "# D\n\ntext\n",
+            "wiki/e.md": "---\ntags: [domain/personally]\n---\n# E\n\ntext\n",
+        }
+        for rel, body in notes.items():
+            path = os.path.join(self.root, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(body)
+        os.environ["VAULT_DEVICE_NAME"] = "work-laptop"
+        self.addCleanup(os.environ.pop, "VAULT_DEVICE_NAME", None)
+        index = vs.Index(self.root)
+        kept = set(n.rel for n in index.notes)
+        mine = dp.load(self.root, "work-laptop")
+        expect = set(r for r in notes if not mine.hides(r, vs_tags(notes[r])))
+        expect.add("wiki/hot.md")
+        self.assertEqual(kept & set(notes), expect & set(notes))
+
+
+def vs_tags(body):
+    import re
+    out = []
+    for m in re.finditer(r"domain/[\w/]+", body.split("---")[1] if body.startswith("---") else ""):
+        out.append(m.group(0))
+    return out
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

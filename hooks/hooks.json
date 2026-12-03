@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f wiki/hot.md ] && cat wiki/hot.md || true"
+            "command": "P=\"${CLAUDE_PLUGIN_ROOT}/scripts/device-profile.py\"; if [ -f .vault-meta/device-profiles.json ] && [ -f \"$P\" ]; then python3 \"$P\" session-start 2>/dev/null || python \"$P\" session-start 2>/dev/null || echo \"device profile: Python 3 not found, hot cache not loaded\"; else [ -f wiki/hot.md ] && cat wiki/hot.md; fi; exit 0"
           },
           {
             "type": "command",

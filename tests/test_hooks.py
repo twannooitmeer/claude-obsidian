@@ -107,6 +107,46 @@ class TestVaultWithoutGit(HookCase):
         self.assertEqual(os.listdir(locks), [])
 
 
+class TestDeviceProfileHook(HookCase):
+    HOT = "# Hot\n\n## Work Threads\n\nDock order open.\n\n## Personal Threads\n\nPension question.\n"
+
+    def profile(self, machines):
+        os.makedirs(os.path.join(self.dir, ".vault-meta"), exist_ok=True)
+        with open(os.path.join(self.dir, ".vault-meta", "device-profiles.json"), "w") as fh:
+            json.dump({"machines": machines,
+                       "profiles": {"work": {"description": "Work device.",
+                                             "hide_hot_sections": ["Personal Threads"]}}}, fh)
+
+    def session_start(self, **env):
+        r = [self.run_hook(c, **env) for c in commands("SessionStart")]
+        for x in r:
+            self.assertEqual(x.returncode, 0, x.stderr)
+        return "".join(x.stdout for x in r)
+
+    def test_a_listed_device_prints_hot_without_the_hidden_section(self):
+        self.vault(hot=self.HOT)
+        self.profile({"work-laptop": "work"})
+        out = self.session_start(VAULT_DEVICE_NAME="work-laptop")
+        self.assertIn("Dock order open.", out)
+        self.assertNotIn("Pension", out)
+        self.assertIn("Device profile: work", out)
+
+    def test_an_unlisted_device_prints_the_whole_file(self):
+        self.vault(hot=self.HOT)
+        self.profile({"work-laptop": "work"})
+        self.assertEqual(self.session_start(VAULT_DEVICE_NAME="home-desktop"), self.HOT)
+
+    def test_a_broken_profile_file_prints_no_hot_cache(self):
+        self.vault(hot=self.HOT)
+        os.makedirs(os.path.join(self.dir, ".vault-meta"), exist_ok=True)
+        with open(os.path.join(self.dir, ".vault-meta", "device-profiles.json"), "w") as fh:
+            fh.write("{broken")
+        out = self.session_start(VAULT_DEVICE_NAME="work-laptop")
+        self.assertNotIn("Pension", out)
+        self.assertNotIn("Dock order", out)
+        self.assertIn("hot cache not loaded", out)
+
+
 class TestFoldBacklogWarning(HookCase):
     def stop_output(self, **env):
         return "".join(self.run_hook(c, **env).stdout for c in commands("Stop"))
