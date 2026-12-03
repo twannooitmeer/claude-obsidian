@@ -790,7 +790,7 @@ class TestCli(FixtureVault):
         with open(TOOL, encoding="utf-8") as fh:
             source = fh.read()
         allowed = {"argparse", "json", "math", "os", "re", "sys", "time",
-                   "collections", "subprocess", "threading", "urllib", "http"}
+                   "collections", "subprocess", "threading", "urllib", "http", "socket"}
         for line in source.split("\n"):
             line = line.strip()
             if line.startswith("import "):
@@ -933,6 +933,104 @@ class TestOtherVaultLayouts(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
         payload = json.loads(proc.stdout.decode("utf-8"))
         self.assertEqual(payload["results"][0]["path"], "wiki/Café Notes.md")
+
+
+class TestDeviceProfile(unittest.TestCase):
+    """A device listed in .vault-meta/device-profiles.json leaves notes out."""
+
+    NOTES = {
+        "wiki/projects/Dock Repairs.md": "---\ntype: project\ntags:\n  - domain/work\n---\n\n# Dock Repairs\n\nPlank replacement schedule.\n\n## Costs\n\nSee [[Family Budget]] for amounts.\n",
+        "wiki/projects/Family Budget.md": "---\ntype: project\ntags:\n  - domain/personal/finance\n---\n\n# Family Budget\n\nPlank money for the holiday.\n",
+        "wiki/people/Aunt Marie.md": "---\ntype: entity\n---\n\n# Aunt Marie\n\nPlank collector.\n",
+        "wiki/hot.md": "# Hot\n\n## Work Threads\n\nPlank order open.\n\n## Personal Threads\n\nPlank pension question.\n",
+        "wiki/log.md": "# Log\n\n## [2026-01-01] note | Family Budget updated\n\nPlank amounts changed in [[Family Budget]].\n\n## [2026-01-02] note | Dock\n\nPlank order placed.\n",
+    }
+    CONFIG = {
+        "machines": {"work-laptop": "work"},
+        "profiles": {"work": {"hide_tags": ["domain/personal"],
+                              "hide_folders": ["wiki/people/"],
+                              "hide_hot_sections": ["Personal Threads"]}},
+    }
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="vault-search-profile-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        write_vault(self.root, self.NOTES)
+        self.config(self.CONFIG)
+
+    def config(self, data):
+        write_vault(self.root, {".vault-meta/device-profiles.json": json.dumps(data)})
+
+    def tool(self, device, *argv):
+        env = dict(LOCAL_ENV, VAULT_DEVICE_NAME=device)
+        return subprocess.run([sys.executable, TOOL, "--root", self.root] + list(argv),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+
+    def search_json(self, device, query="plank"):
+        proc = self.tool(device, query, "--json", "--limit", "20")
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        return json.loads(proc.stdout.decode("utf-8"))
+
+    def test_a_listed_device_does_not_find_hidden_notes(self):
+        payload = self.search_json("work-laptop")
+        paths = {r["path"] for r in payload["results"]}
+        self.assertIn("wiki/projects/Dock Repairs.md", paths)
+        self.assertNotIn("wiki/projects/Family Budget.md", paths)
+        self.assertNotIn("wiki/people/Aunt Marie.md", paths)
+        self.assertEqual(payload["hidden_by_profile"], 2)
+
+    def test_hot_section_and_passages_linking_to_hidden_notes_are_left_out(self):
+        payload = self.search_json("work-laptop")
+        self.assertGreaterEqual(payload["hidden_passages_by_profile"], 3)
+        self.assertNotIn("Costs", json.dumps(payload["results"]))
+        text = json.dumps(payload["results"])
+        self.assertNotIn("pension", text)
+        self.assertNotIn("Amounts changed", text)
+        self.assertIn("Work Threads", text)
+
+    def test_an_unlisted_device_finds_everything(self):
+        payload = self.search_json("other-machine")
+        paths = {r["path"] for r in payload["results"]}
+        self.assertIn("wiki/projects/Family Budget.md", paths)
+        self.assertIn("wiki/people/Aunt Marie.md", paths)
+        self.assertEqual(payload["hidden_by_profile"], 0)
+
+    def test_hostname_match_ignores_case(self):
+        self.assertEqual(self.search_json("Work-Laptop")["hidden_by_profile"], 2)
+
+    def test_text_output_says_how_many_were_left_out(self):
+        proc = self.tool("work-laptop", "plank")
+        out = proc.stdout.decode("utf-8")
+        self.assertIn("2 notes", out)
+        self.assertIn("device profile work on work-laptop", out)
+
+    def test_subcommands_cannot_reach_hidden_notes(self):
+        self.assertEqual(self.tool("work-laptop", "outline", "Family Budget").returncode, 3)
+        self.assertEqual(self.tool("other-machine", "outline", "Family Budget").returncode, 0)
+        tags = self.tool("work-laptop", "tags").stdout.decode("utf-8")
+        self.assertNotIn("domain/personal", tags)
+
+    def test_tag_prefix_hides_the_tag_and_everything_below_it(self):
+        self.config({"machines": {"work-laptop": "work"},
+                     "profiles": {"work": {"hide_tags": ["domain/personal/finance"]}}})
+        self.assertEqual(self.search_json("work-laptop")["hidden_by_profile"], 1)
+        self.config({"machines": {"work-laptop": "work"},
+                     "profiles": {"work": {"hide_tags": ["domain/pers"]}}})
+        self.assertEqual(self.search_json("work-laptop")["hidden_by_profile"], 0)
+
+    def test_a_broken_profile_file_refuses_to_search(self):
+        write_vault(self.root, {".vault-meta/device-profiles.json": "{not json"})
+        proc = self.tool("work-laptop", "plank")
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, b"")
+        self.config({"machines": {"work-laptop": "gone"}, "profiles": {}})
+        self.assertEqual(self.tool("work-laptop", "plank").returncode, 2)
+
+    def test_no_profile_file_changes_nothing(self):
+        os.remove(os.path.join(self.root, ".vault-meta", "device-profiles.json"))
+        payload = self.search_json("work-laptop")
+        self.assertEqual(payload["hidden_by_profile"], 0)
+        self.assertNotIn("device profile", self.tool("work-laptop", "plank").stdout.decode())
 
 
 if __name__ == "__main__":

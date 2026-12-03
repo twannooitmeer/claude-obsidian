@@ -67,6 +67,7 @@ import json
 import math
 import os
 import re
+import socket
 import sys
 import time
 from collections import defaultdict
@@ -283,6 +284,61 @@ def as_list(value):
 # Vault model
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Device profile. A device listed in .vault-meta/device-profiles.json leaves the
+# notes its profile hides out of the index (see scripts/device-profile.py, which
+# holds the same rules for the SessionStart hook). A filter, not access control.
+# The rules are repeated here so this file stays usable on its own.
+PROFILE_PATH = os.path.join(".vault-meta", "device-profiles.json")
+
+
+class ProfileError(Exception):
+    pass
+
+
+class DeviceProfile(object):
+    def __init__(self, machine, name, rules):
+        self.machine, self.name = machine, name
+        self.tags = [str(t).strip("/ ").lower() for t in rules.get("hide_tags", [])]
+        self.folders = [str(f).replace("\\", "/").lstrip("/").lower()
+                        for f in rules.get("hide_folders", [])]
+        self.hot = [str(h).strip().lower() for h in rules.get("hide_hot_sections", [])]
+
+    def hides(self, note):
+        rel = note.rel.lower()
+        if any(f and rel.startswith(f) for f in self.folders):
+            return True
+        for tag in note.tags:
+            tag = str(tag).strip().lstrip("#").lower()
+            if any(t and (tag == t or tag.startswith(t + "/")) for t in self.tags):
+                return True
+        return False
+
+    def hides_section(self, note, section):
+        return note.rel == "wiki/hot.md" and section.heading.strip().lower() in self.hot
+
+
+def load_device_profile(root):
+    """This device's DeviceProfile, or None. Raises ProfileError on a bad file."""
+    path = os.path.join(root, PROFILE_PATH)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            config = json.load(fh)
+        machines = {str(k).lower(): (k, v) for k, v in (config.get("machines") or {}).items()}
+    except (OSError, ValueError, AttributeError) as exc:
+        raise ProfileError("%s: %s" % (path, exc))
+    host = os.environ.get("VAULT_DEVICE_NAME") or socket.gethostname()
+    if host.lower() not in machines:
+        return None
+    machine, name = machines[host.lower()]
+    rules = (config.get("profiles") or {}).get(name)
+    if not isinstance(rules, dict):
+        raise ProfileError("%s: machine %s names profile %r, which is not defined"
+                           % (path, machine, name))
+    return DeviceProfile(machine, name, rules)
+
+
 class Section(object):
     __slots__ = ("note", "heading", "line", "tokens", "length", "text_lower",
                  "synthetic")
@@ -453,6 +509,28 @@ class Index(object):
             note = load_note(path, rel, self.scopes)
             if note is not None:
                 self.notes.append(note)
+
+        # Hidden notes, and any passage that links to one, stay out of the index.
+        self.profile = load_device_profile(root)
+        self.hidden = 0
+        self.hidden_sections = 0
+        if self.profile is not None:
+            gone = [n for n in self.notes if self.profile.hides(n)]
+            names = set()
+            for note in gone:
+                names.add(os.path.basename(note.rel)[:-3].lower())
+                names.add(note.title.lower())
+                names.update(a.lower() for a in note.aliases)
+            self.hidden = len(gone)
+            gone = set(n.rel for n in gone)
+            self.notes = [n for n in self.notes if n.rel not in gone]
+            for note in self.notes:
+                kept = [sec for sec in note.sections if sec.synthetic or not (
+                        self.profile.hides_section(note, sec) or
+                        set(t.strip().lower() for t in WIKILINK_RE.findall(
+                            sec.heading + "\n" + sec.text_lower)) & names)]
+                self.hidden_sections += len(note.sections) - len(kept)
+                note.sections = kept
 
         self.by_rel = {n.rel: n for n in self.notes}
         for note in self.notes:
@@ -790,6 +868,8 @@ def render(results, q_tokens, index, args, query, diagnostics):
             "sections_indexed": len(index.sections),
             "build_seconds": round(index.build_seconds, 3),
             "excluded_by_config": index.excluded,
+            "hidden_by_profile": index.hidden,
+            "hidden_passages_by_profile": index.hidden_sections,
             "unknown_terms": diagnostics.get("unknown_terms", []),
             "fuzzy_terms": diagnostics.get("fuzzy_terms", []),
             "expanded_with": diagnostics.get("expanded_with", []),
@@ -822,6 +902,9 @@ def render(results, q_tokens, index, args, query, diagnostics):
              "%d notes matched filters" % len(results)
     print("%s  (%d notes / %d sections indexed in %.2fs)"
           % (header, len(index.notes), len(index.sections), index.build_seconds))
+    if index.profile is not None:
+        print("-   %d notes and %d passages linking to them left out: device profile %s on %s"
+              % (index.hidden, index.hidden_sections, index.profile.name, index.profile.machine))
     if index.excluded:
         print("-   %d notes left out by %s" % (index.excluded, CONFIG_PATH.replace(os.sep, "/")))
     engine = diagnostics.get("engine")
@@ -1088,10 +1171,16 @@ def main_search(args, query):
 # Subcommands
 # ─────────────────────────────────────────────────────────────────────────────
 
+def not_found_hint(index):
+    if index.profile is None:
+        return ""
+    return " (or a note device profile %s leaves out)" % index.profile.name
+
+
 def cmd_links(index, args):
     note = index.resolve(args.note)
     if note is None:
-        print("Note not found: %s" % args.note, file=sys.stderr)
+        print("Note not found: %s%s" % (args.note, not_found_hint(index)), file=sys.stderr)
         return 3
     out = []
     for target in sorted(note.links):
@@ -1118,7 +1207,7 @@ def cmd_links(index, args):
 def cmd_outline(index, args):
     note = index.resolve(args.note)
     if note is None:
-        print("Note not found: %s" % args.note, file=sys.stderr)
+        print("Note not found: %s%s" % (args.note, not_found_hint(index)), file=sys.stderr)
         return 3
     rows = [{"heading": s.heading, "line": s.line, "tokens": s.length}
             for s in note.sections if s.heading]
@@ -1289,6 +1378,10 @@ def main(argv):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
+    except ProfileError as exc:
+        print("vault-search: device profile unreadable, refusing to search: %s" % exc,
+              file=sys.stderr)
+        sys.exit(2)
     except BrokenPipeError:
         os._exit(0)
     except KeyboardInterrupt:
