@@ -86,8 +86,9 @@ it uses your Claude Code login.
 | `-k N` (before `run`) | Batch exponent: 2^N entries per fold, 1 to 6. Default 4. |
 | `--max-folds N` | At most N folds per run. Default 4. |
 | `--base BRANCH` | The pull request's base. Default: origin's default branch. |
-| `--merge` | Also merge the pull request, pinned to the pushed commit; with required checks pending it asks GitHub to merge once they pass. Off by default. |
-| `--check-cmd CMD` | A command run in the vault before and after folding; if it passed before and fails after, nothing is published. |
+| `--merge` | Also merge the pull request, pinned to the pushed commit; with required checks pending it asks GitHub to merge once they pass. Off by default; set `WIKI_FOLD_MERGE=1` in the scheduler's environment to make it the default for an unattended run, and pass `--no-merge` to override that once. |
+| `--check-cmd CMD` | A command run in the vault before and after folding. The two runs are compared by which tests fail, so a suite that is already red for an unrelated reason does not block a fold; only a failure the folds add does. A command that fails without naming any test counts as one failure of its own (so a check that passed before and fails after still blocks). |
+| `--fail-pattern REGEX` | How to find one failing test in the check's output (multiline; group 1 is the id). Default: unittest `FAIL:`/`ERROR:` lines and pytest `FAILED` lines. |
 
 Exit codes: 0 folded or nothing to fold; 1 a model answer was refused twice, the model or git
 failed, or the check got worse; 2 bad arguments. Folds written before a failure in the same

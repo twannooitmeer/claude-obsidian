@@ -101,6 +101,13 @@
 
 set -euo pipefail
 
+# Python: `python3` is absent on many Windows installs, or is the Microsoft Store stub that
+# prints nothing useful; `python` or `py` works there. Each candidate must actually run.
+PY=""
+for cand in python3 python py; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys' >/dev/null 2>&1; then PY="$cand"; break; fi
+done
+
 VAULT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 META_DIR="${VAULT_ROOT}/.vault-meta"
 LOCK_DIR="${META_DIR}/locks"
@@ -168,9 +175,9 @@ validate_path() {
   # Non-existent paths can pass; the lock acquire itself creates leaves under
   # LOCK_DIR, not the path itself. We resolve via python3 (portable across
   # GNU coreutils + macOS BSD where realpath flag semantics differ).
-  if command -v python3 >/dev/null 2>&1; then
+  if [ -n "$PY" ]; then
     local resolved root
-    resolved=$(VAULT_ROOT_BASH="$VAULT_ROOT" P_BASH="$p" python3 -c '
+    resolved=$(VAULT_ROOT_BASH="$VAULT_ROOT" P_BASH="$p" "$PY" -c '
 import os, sys
 root = os.path.realpath(os.environ["VAULT_ROOT_BASH"])
 candidate = os.environ["P_BASH"]
@@ -191,8 +198,8 @@ is_alive() {
     *) kill -0 "$1" 2>/dev/null; return ;;  # 0 if the process exists
   esac
   # Git Bash: lockfiles hold Windows pids, which kill -0 cannot see. Ask Windows.
-  command -v python3 >/dev/null 2>&1 || return 1
-  python3 -c '
+  [ -n "$PY" ] || return 1
+  "$PY" -c '
 import ctypes, sys
 k = ctypes.windll.kernel32
 h = k.OpenProcess(0x1000, False, int(sys.argv[1]))  # PROCESS_QUERY_LIMITED_INFORMATION
@@ -210,8 +217,8 @@ sys.exit(0 if ok and code.value == 259 else 1)  # 259: STILL_ACTIVE
 lock_fd9() {
   if command -v flock >/dev/null 2>&1; then
     flock -x -w "$1" 9
-  elif command -v python3 >/dev/null 2>&1; then
-    python3 -c '
+  elif [ -n "$PY" ]; then
+    "$PY" -c '
 import os, sys, time
 deadline = time.monotonic() + float(sys.argv[1])
 try:

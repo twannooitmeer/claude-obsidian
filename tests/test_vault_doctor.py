@@ -248,6 +248,22 @@ class TestLinks(DoctorCase):
         found = self.v.findings()[1]
         self.assertEqual([c for c, _ in found], ["dead-link"])
 
+    def test_dotted_note_name_is_not_an_extension(self):
+        self.v.write("wiki/3. Resources/concepts/Move to example.com 2026.md", note(body="[[Alpha]]\n"))
+        self.v.write("wiki/3. Resources/concepts/Alpha.md",
+                     note(body="[[Move to example.com 2026]] [[Beta]]\n"))
+        self.assertEqual([c for c, _ in self.v.findings()[1] if c == "dead-link"], [])
+
+    def test_dotted_name_that_is_no_note_is_still_dead(self):
+        self.v.write("wiki/3. Resources/concepts/Alpha.md", note(body="[[nothing.here 2026]] [[Beta]]\n"))
+        self.assertIn("dead-link", [c for c, _ in self.v.findings()[1]])
+
+    def test_escaped_pipe_in_a_table_link(self):
+        self.v.write("wiki/3. Resources/concepts/Alpha.md", note(body="| [[Beta\\|b]] |\n"))
+        self.assertEqual([c for c, _ in self.v.findings()[1] if c == "dead-link"], [])
+        self.v.write("wiki/3. Resources/concepts/Alpha.md", note(body="| [[Nope\\|n]] [[Beta]] |\n"))
+        self.assertIn("dead-link", [c for c, _ in self.v.findings()[1]])
+
     def test_markdown_link_resolves_relative_to_the_note(self):
         self.v.write("wiki/3. Resources/concepts/Beta.md", note(body="[x](../sources/missing.md) [y](https://example.com) [z](#h) [[Alpha]]\n"))
         self.assertFinding("md-link", "wiki/3. Resources/concepts/Beta.md")

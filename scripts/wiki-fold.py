@@ -45,8 +45,10 @@ against --base (default: origin's default branch). It never merges unless
 --merge is given; then the merge is pinned to the pushed head commit, and if
 the base moved meanwhile it is merged in locally (where log.md's merge=union
 applies, which GitHub's merge does not) and tried again, three times in all.
---check-cmd CMD runs CMD in the vault before and after folding; if it passed
-before and fails after, nothing is pushed.
+--check-cmd CMD runs CMD in the vault before and after folding and compares which
+tests fail (--fail-pattern says how to read them from the output); a failure the
+folds add stops the push, one that was already there does not. WIKI_FOLD_MERGE=1
+makes --merge the default for unattended runs (--no-merge turns it off).
 
 Footprint per run: one model call per fold (about 15 KB of prompt for k=4);
 with --publish one push and one or two GitHub API calls. Nothing at all when
@@ -582,11 +584,24 @@ def sh(args, root, check=True, **kw):
     return r.stdout.strip()
 
 
-def check_passes(root, cmd):
-    """True when `cmd` (a shell command run in the vault) exits 0."""
+# One failing test per line: unittest ("FAIL: test_x (mod.Class)", "ERROR: ...") or pytest
+# ("FAILED tests/a.py::test_x - message"). Group 1 is the test's id.
+FAIL_RE = r"^(?:FAIL|ERROR|FAILED)[: ]\s*(\S.*?)(?: - .*)?\s*$"
+CHECK_FAILED = "(the check itself failed)"
+
+
+def failing_checks(root, cmd, pattern=FAIL_RE):
+    """The set of failing tests `cmd` (a shell command run in the vault) reports.
+    A command that exits non-zero without any line matching `pattern` counts as one
+    failure of its own, so a check that cannot name its failures still compares."""
     r = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True, timeout=600,
                        encoding="utf-8", errors="replace")
-    return r.returncode == 0
+    found = set()
+    for m in re.finditer(pattern, (r.stdout or "") + "\n" + (r.stderr or ""), re.M):
+        found.add(m.group(1) if m.groups() else m.group(0))
+    if r.returncode != 0 and not found:
+        found = {CHECK_FAILED}
+    return found
 
 
 def default_base(root):
@@ -712,7 +727,8 @@ def cmd_run(a):
     today = a.today or date.today().isoformat()
     if not os.path.isfile(os.path.join(a.root, "wiki", "log.md")):
         raise FoldError(f"no wiki/log.md under {a.root}; run from the vault root or pass --root")
-    base, checked_before = None, False
+    base, failing_before = None, set()
+    merge = a.merge or (os.environ.get("WIKI_FOLD_MERGE") == "1" and not a.no_merge)
     if a.publish:
         if not os.path.exists(os.path.join(a.root, ".git")):
             raise FoldError("--publish needs a git vault; without git, run without it to write in place")
@@ -720,7 +736,7 @@ def cmd_run(a):
             raise FoldError("the checkout has uncommitted changes; --publish needs a clean one")
         base = a.base or default_base(a.root)
     if a.check_cmd:
-        checked_before = check_passes(a.root, a.check_cmd)
+        failing_before = failing_checks(a.root, a.check_cmd, a.fail_pattern)
     os.makedirs(os.path.join(a.root, "wiki", "folds"), exist_ok=True)
     names = note_names(a.root)
     folds, failed = [], None
@@ -748,10 +764,13 @@ def cmd_run(a):
     if not folds and not failed:
         print("nothing to fold")
         return 0
-    if folds and a.check_cmd and checked_before and not check_passes(a.root, a.check_cmd):
-        raise FoldError(f"`{a.check_cmd}` passed before the folds and fails after; nothing published")
+    if folds and a.check_cmd:
+        new = failing_checks(a.root, a.check_cmd, a.fail_pattern) - failing_before
+        if new:
+            raise FoldError(f"`{a.check_cmd}` fails more after the folds, nothing published: "
+                            + "; ".join(sorted(new)))
     if folds and a.publish:
-        print(publish(a.root, folds, today, base, merge=a.merge))
+        print(publish(a.root, folds, today, base, merge=merge))
     if failed:
         raise failed
     return 0
@@ -793,8 +812,14 @@ def main(argv=None):
     pr.add_argument("--answers", help="read <fold id>.json from this folder instead of asking a model")
     pr.add_argument("--publish", action="store_true", help="git vault: commit on a new branch, push, open a pull request")
     pr.add_argument("--base", help="the pull request's base branch (default: origin's default branch)")
-    pr.add_argument("--merge", action="store_true", help="with --publish: also merge the pull request")
-    pr.add_argument("--check-cmd", help="a command that must not go from passing to failing because of the folds")
+    pr.add_argument("--merge", action="store_true",
+                    help="with --publish: also merge the pull request (WIKI_FOLD_MERGE=1 makes this the default)")
+    pr.add_argument("--no-merge", action="store_true", help="with WIKI_FOLD_MERGE=1: leave the pull request open")
+    pr.add_argument("--check-cmd", help="a command that must not start failing tests because of the folds; "
+                    "tests that already fail before folding are ignored")
+    pr.add_argument("--fail-pattern", default=FAIL_RE,
+                    help="regex (multiline) that finds one failing test per match in the check's output; "
+                    "group 1 is its id (default: unittest and pytest failure lines)")
     pr.add_argument("--timeout", type=int, default=600)
     pr.add_argument("--today", help=argparse.SUPPRESS)
     a = p.parse_args(argv)
