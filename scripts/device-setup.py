@@ -68,8 +68,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _load(name):
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"),
-                                                  os.path.join(HERE, name + ".py"))
+    # A vault may keep a helper under an importable name (device_profile.py).
+    path = os.path.join(HERE, name + ".py")
+    if not os.path.isfile(path):
+        path = os.path.join(HERE, name.replace("-", "_") + ".py")
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

@@ -1041,6 +1041,18 @@ class TestDeviceProfile(unittest.TestCase):
         self.assertIn("wiki/Journal/Note.md", paths)
         self.assertEqual(payload["hidden_by_profile"], 1)
 
+    def test_hidden_label_names_the_notes_left_out(self):
+        write_vault(self.root, {"Journal/Day.md": "Plank diary.\n",
+                                "wiki/Note.md": "Plank note.\n"})
+        profile = {"hide_paths": ["Journal/"]}
+        self.config({"machines": {"work-laptop": "work"}, "profiles": {"work": profile}})
+        out = self.tool("work-laptop", "plank").stdout.decode("utf-8")
+        self.assertIn("1 notes and 0 passages", out)
+        profile["hidden_label"] = "Private notes"
+        self.config({"machines": {"work-laptop": "work"}, "profiles": {"work": profile}})
+        out = self.tool("work-laptop", "plank").stdout.decode("utf-8")
+        self.assertIn("1 private notes and 0 passages", out)
+
     def test_hide_paths_is_case_sensitive_in_the_tool(self):
         p = vs.DeviceProfile("m", "work", {"hide_paths": ["Journal/"],
                                            "hide_folders": ["Wiki/People/"]})

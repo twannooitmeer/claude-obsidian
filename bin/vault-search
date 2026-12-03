@@ -304,6 +304,8 @@ class DeviceProfile(object):
         # hide_paths: exact, case-sensitive prefixes of the vault-relative path.
         self.paths = [str(p).replace("\\", "/") for p in rules.get("hide_paths", [])]
         self.hot = [str(h).strip().lower() for h in rules.get("hide_hot_sections", [])]
+        # hidden_label: what the "left out" line calls the hidden notes.
+        self.label = (str(rules.get("hidden_label") or "").strip() or "notes").lower()
 
     def hides(self, note):
         rel = note.rel.replace("\\", "/")
@@ -928,8 +930,9 @@ def render(results, q_tokens, index, args, query, diagnostics):
     print("%s  (%d notes / %d sections indexed in %.2fs)"
           % (header, len(index.notes), len(index.sections), index.build_seconds))
     if index.profile is not None:
-        print("-   %d notes and %d passages linking to them left out: device profile %s on %s"
-              % (index.hidden, index.hidden_sections, index.profile.name, index.profile.machine))
+        print("-   %d %s and %d passages linking to them left out: device profile %s on %s"
+              % (index.hidden, index.profile.label, index.hidden_sections,
+                 index.profile.name, index.profile.machine))
     if index.excluded:
         print("-   %d notes left out by %s" % (index.excluded, CONFIG_PATH.replace(os.sep, "/")))
     engine = diagnostics.get("engine")

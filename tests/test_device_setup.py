@@ -190,6 +190,24 @@ class TestStatus(Base):
             self.assertIn("caf\u00e9 files", fh.read())
 
 
+class TestHelperNames(Base):
+    def test_finds_the_profile_helper_under_an_importable_name(self):
+        # A vault that vendors the helpers may keep device_profile.py (underscore).
+        here = os.path.dirname(SCRIPT)
+        copy = tempfile.mkdtemp(prefix="device-setup-scripts-")
+        self.addCleanup(shutil.rmtree, copy, ignore_errors=True)
+        shutil.copy(SCRIPT, os.path.join(copy, "device-setup.py"))
+        shutil.copy(os.path.join(here, "file-roots.py"), os.path.join(copy, "file-roots.py"))
+        shutil.copy(os.path.join(here, "device-profile.py"),
+                    os.path.join(copy, "device_profile.py"))
+        r = subprocess.run([sys.executable, os.path.join(copy, "device-setup.py"), "--root",
+                            self.vault, "--host", "work-laptop", "status", "--json"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["host"], "work-laptop")
+
+
 class TestRestoreProfile(Base):
     def setUp(self):
         super().setUp()
