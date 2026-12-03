@@ -7,7 +7,7 @@ description: >
   Triggers on: "save this", "save that answer", "/save", "file this",
   "save to wiki", "save this session", "file this conversation", "keep this",
   "save this analysis", "add this to the wiki".
-allowed-tools: Read Write Edit Glob Grep Bash
+allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 
 # save: File Conversations Into the Wiki
@@ -26,7 +26,7 @@ The session-note write itself follows the standard transport policy. Read `.vaul
 - **mcp-obsidian** / **mcpvault**: `mcp__obsidian-vault__write_note`
 - **filesystem**: Claude's `Write` tool with absolute path
 
-Full decision tree: [`wiki/references/transport-fallback.md`](../../wiki/references/transport-fallback.md). Index/log/hot updates use the same transport.
+Full decision tree: the transport section of `skills/wiki-cli/SKILL.md`. Index/log/hot updates use the same transport.
 
 ---
 

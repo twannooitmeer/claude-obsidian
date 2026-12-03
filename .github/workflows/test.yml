@@ -71,81 +71,36 @@ jobs:
       - name: DragonScale tests
         run: make test-extras PYTHON=python
 
-  lint-skills:
-    name: Skill frontmatter validation
+  install:
+    name: Plugin install (claude plugin validate)
     runs-on: ubuntu-latest
-    timeout-minutes: 2
-
+    timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: '3.x'
+          node-version: '20'
 
-      - name: Install PyYAML
-        run: pip install pyyaml
+      - name: Install the Claude Code CLI (no login, no API key)
+        run: npm install -g @anthropic-ai/claude-code@2.1.294
 
-      - name: Validate every SKILL.md has valid YAML frontmatter
+      - name: claude plugin validate
+        run: claude plugin validate .
+
+      - name: Install from a throwaway config dir
         run: |
-          python3 <<'PYEOF'
-          import os, sys, yaml
-          errors = []
-          for root, dirs, files in os.walk('skills'):
-              for f in files:
-                  if f == 'SKILL.md':
-                      path = os.path.join(root, f)
-                      with open(path) as fh:
-                          content = fh.read()
-                      if not content.startswith('---'):
-                          errors.append(f"{path}: missing frontmatter")
-                          continue
-                      try:
-                          end = content.index('\n---', 4)
-                          frontmatter = yaml.safe_load(content[4:end])
-                          if not frontmatter.get('name'):
-                              errors.append(f"{path}: missing 'name' in frontmatter")
-                          if not frontmatter.get('description'):
-                              errors.append(f"{path}: missing 'description' in frontmatter")
-                      except Exception as e:
-                          errors.append(f"{path}: frontmatter parse error: {e}")
-          if errors:
-              print("\n".join(errors))
-              sys.exit(1)
-          print("All SKILL.md files have valid frontmatter.")
-          PYEOF
+          export CLAUDE_CONFIG_DIR="$(mktemp -d)"
+          claude plugin marketplace add "$PWD"
+          MP="$(python3 -c "import json; print(json.load(open('.claude-plugin/marketplace.json'))['name'])")"
+          claude plugin install "obsidian-claude-wiki@$MP"
+          claude plugin list | tee /tmp/plugins.txt
+          grep -q "obsidian-claude-wiki@$MP" /tmp/plugins.txt
+          grep -q "enabled" /tmp/plugins.txt
 
-      - name: Validate every agent has tools declared
+      - name: Doctor runs from the plugin layout
         run: |
-          python3 <<'PYEOF'
-          import os, sys, yaml
-          errors = []
-          for f in os.listdir('agents'):
-              if f.endswith('.md'):
-                  path = os.path.join('agents', f)
-                  with open(path) as fh:
-                      content = fh.read()
-                  if not content.startswith('---'):
-                      errors.append(f"{path}: missing frontmatter")
-                      continue
-                  try:
-                      end = content.index('\n---', 4)
-                      frontmatter = yaml.safe_load(content[4:end])
-                      if not frontmatter.get('tools'):
-                          errors.append(f"{path}: missing 'tools' in frontmatter")
-                  except Exception as e:
-                      errors.append(f"{path}: frontmatter parse error: {e}")
-          if errors:
-              print("\n".join(errors))
-              sys.exit(1)
-          print("All agents have tools declared.")
-          PYEOF
-
-      - name: Validate plugin.json + marketplace.json
-        run: |
-          python3 -c "import json; json.load(open('.claude-plugin/plugin.json'))"
-          python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
-          python3 -c "import json; json.load(open('hooks/hooks.json'))"
-          echo "All plugin manifests are valid JSON."
+          mkdir -p /tmp/v/wiki/1.\ Projects
+          cd /tmp/v
+          python3 "$GITHUB_WORKSPACE/scripts/vault-doctor.py" --list-checks
+          python3 "$GITHUB_WORKSPACE/scripts/vault-doctor.py" --vault /tmp/v --json | python3 -m json.tool > /dev/null
