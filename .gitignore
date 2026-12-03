@@ -62,6 +62,8 @@ Untitled.base
 *.base
 # Track our committed dashboard.base (Bases dashboard shipped with the vault)
 !wiki/meta/dashboard.base
+# The .base templates the skills install into a vault
+!skills/**/references/*.base
 
 # Scratch canvases and personal vault files
 Banana Images.canvas

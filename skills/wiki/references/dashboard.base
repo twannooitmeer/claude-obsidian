@@ -1,0 +1,88 @@
+filters:
+  and:
+    - file.inFolder("wiki")
+    - file.ext == "md"
+    - not:
+        - file.inFolder("wiki/folds")
+properties:
+  note.type:
+    displayName: Type
+  note.status:
+    displayName: Status
+  note.updated:
+    displayName: Updated
+views:
+  - type: table
+    name: Recent activity
+    order:
+      - file.name
+      - type
+      - status
+      - updated
+    sort:
+      - property: updated
+        direction: DESC
+    limit: 25
+  - type: table
+    name: By type
+    groupBy:
+      property: type
+      direction: ASC
+    order:
+      - file.name
+      - status
+      - updated
+    sort:
+      - property: file.name
+        direction: ASC
+  - type: table
+    name: By status
+    groupBy:
+      property: status
+      direction: ASC
+    order:
+      - file.name
+      - type
+      - updated
+    sort:
+      - property: updated
+        direction: DESC
+  - type: table
+    name: Seed pages
+    filters: status == "seed"
+    order:
+      - file.name
+      - type
+      - updated
+    sort:
+      - property: updated
+        direction: ASC
+  - type: table
+    name: Open questions
+    filters:
+      and:
+        - type == "question"
+        - status != "resolved"
+    order:
+      - file.name
+      - status
+      - created
+    sort:
+      - property: created
+        direction: DESC
+  - type: table
+    name: Orphans
+    filters:
+      and:
+        - file.backlinks.isEmpty()
+        - type != "meta"
+        - type != "task"
+        - not:
+            - file.inFolder("wiki/meta")
+    order:
+      - file.name
+      - type
+      - updated
+    sort:
+      - property: updated
+        direction: ASC
