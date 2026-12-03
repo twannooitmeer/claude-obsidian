@@ -21,7 +21,43 @@ message rare.
 Use the plugin's copy, `<plugin>/scripts/wiki-fold.py`, where `<plugin>` is the folder Claude
 Code installed this plugin into (or your clone of it). A cloud session sees only the vault's
 repository, so for a cloud routine copy the script into the vault as `scripts/wiki-fold.py`
-and commit it; it is one file, standard library only, Python 3.8 or later.
+and commit it; it is one file, standard library only, Python 3.8 or later. Keep that copy
+byte for byte the plugin's, and put what your vault does differently in
+`.vault-meta/fold.json` (below) rather than in the script. A copy at `<vault>/scripts/`
+finds its vault even when started from another folder.
+
+## The vault's defaults: `.vault-meta/fold.json`
+
+Optional. When it exists, `run` takes its defaults from it, so the scheduled command line stays
+`python3 scripts/wiki-fold.py run --publish` while the vault decides what that means.
+
+| Key | Type | Effect |
+|---|---|---|
+| `base` | string | The pull request's base branch. Default: origin's default branch. |
+| `merge` | true/false | Merge the pull request after opening it (as `--merge`). Default false. |
+| `check_cmd` | string | The check run before and after folding (as `--check-cmd`). `{python}` in it becomes the Python running the fold, quoted, so one line works on every platform. |
+| `fail_pattern` | string | How to read one failing test from the check's output (as `--fail-pattern`). |
+| `check_only_with_publish` | true/false | Run the check only on `run --publish`, not on a plain `run` that writes in place. Default false. |
+| `related` | object | Extra notes every fold page links under `related:` and `## Related`, before `[[log]]` and `[[index]]`: `{"Note name": "what it is"}`. |
+
+A key starting with `_` (such as `_comment`) is ignored. Any other unknown key, a wrong type or
+a pattern that does not compile stops the run before anything is written, so a typo cannot turn
+the check off quietly. Order of precedence: a flag on the command line, then
+`WIKI_FOLD_MERGE` (`1` or `0`, for `merge` only), then `fold.json`, then the built-in default.
+`--no-merge` and `--check-cmd ""` turn a configured merge or check off for one run.
+
+An example for a vault whose own structure test must not get worse, merged unattended:
+
+```json
+{
+  "base": "main",
+  "merge": true,
+  "check_cmd": "{python} -I tests/test_structure.py",
+  "fail_pattern": "^(?:FAIL|ERROR): (\\S+ \\([^)]+\\))",
+  "check_only_with_publish": true,
+  "related": {"Fold Spec": "fold-operator spec"}
+}
+```
 
 ## Option 1: a Claude Code routine or scheduled task
 
@@ -85,10 +121,11 @@ it uses your Claude Code login.
 |---|---|
 | `-k N` (before `run`) | Batch exponent: 2^N entries per fold, 1 to 6. Default 4. |
 | `--max-folds N` | At most N folds per run. Default 4. |
-| `--base BRANCH` | The pull request's base. Default: origin's default branch. |
-| `--merge` | Also merge the pull request, pinned to the pushed commit; with required checks pending it asks GitHub to merge once they pass. Off by default; set `WIKI_FOLD_MERGE=1` in the scheduler's environment to make it the default for an unattended run, and pass `--no-merge` to override that once. |
-| `--check-cmd CMD` | A command run in the vault before and after folding. The two runs are compared by which tests fail, so a suite that is already red for an unrelated reason does not block a fold; only a failure the folds add does. A command that fails without naming any test counts as one failure of its own (so a check that passed before and fails after still blocks). |
-| `--fail-pattern REGEX` | How to find one failing test in the check's output (multiline; group 1 is the id). Default: unittest `FAIL:`/`ERROR:` lines and pytest `FAILED` lines. |
+| `--root DIR` | The vault. Default: the working directory, or the vault a copy at `<vault>/scripts/` sits in. |
+| `--base BRANCH` | The pull request's base. Default: `fold.json`'s `base`, else origin's default branch. |
+| `--merge` | Also merge the pull request, pinned to the pushed commit; with required checks pending it asks GitHub to merge once they pass. Off by default; set `"merge": true` in `fold.json` or `WIKI_FOLD_MERGE=1` in the scheduler's environment to make it the default for an unattended run, and pass `--no-merge` to override that once. |
+| `--check-cmd CMD` | A command run in the vault before and after folding. The two runs are compared by which tests fail, so a suite that is already red for an unrelated reason does not block a fold; only a failure the folds add does. A command that fails without naming any test counts as one failure of its own (so a check that passed before and fails after still blocks). Default: `fold.json`'s `check_cmd`; `""` runs none. |
+| `--fail-pattern REGEX` | How to find one failing test in the check's output (multiline; group 1 is the id). Default: `fold.json`'s `fail_pattern`, else unittest `FAIL:`/`ERROR:` lines and pytest `FAILED` lines (not unittest's closing `FAILED (failures=N)` count). |
 
 Exit codes: 0 folded or nothing to fold; 1 a model answer was refused twice, the model or git
 failed, or the check got worse; 2 bad arguments. Folds written before a failure in the same

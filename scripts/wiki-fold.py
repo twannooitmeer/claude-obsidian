@@ -8,7 +8,8 @@
   python3 wiki-fold.py run --answers DIR        # fold, answers from files
   python3 wiki-fold.py run --publish            # ... then branch and pull request
 
-Run from the vault root (the folder that holds wiki/), or pass --root. Python
+Run from the vault root (the folder that holds wiki/), or pass --root; a copy
+kept in the vault's scripts/ also finds the vault from anywhere. Python
 3.8 or later, standard library only. Made to be scheduled: see
 docs/scheduled-fold.md.
 
@@ -49,6 +50,12 @@ applies, which GitHub's merge does not) and tried again, three times in all.
 tests fail (--fail-pattern says how to read them from the output); a failure the
 folds add stops the push, one that was already there does not. WIKI_FOLD_MERGE=1
 makes --merge the default for unattended runs (--no-merge turns it off).
+
+.vault-meta/fold.json, when the vault has one, sets the defaults of `run`, so a
+scheduled command line stays short: base, merge, check_cmd (`{python}` in it is
+this Python), fail_pattern, check_only_with_publish and related (extra
+[[links]] on every fold page). A flag on the command line wins over the file,
+and WIKI_FOLD_MERGE wins over its `merge`. See docs/scheduled-fold.md.
 
 Footprint per run: one model call per fold (about 15 KB of prompt for k=4);
 with --publish one push and one or two GitHub API calls. Nothing at all when
@@ -437,7 +444,9 @@ def cite(ids, batch):
     return f"({word} {', '.join(str(i) for i in ids)}; {', '.join(ds)})"
 
 
-def render_fold(fid, k, batch, ans, today, names, model):
+def render_fold(fid, k, batch, ans, today, names, model, related=None):
+    """`related`: extra {note: what it is} links, listed before [[log]] and [[index]]."""
+    related = related or {}
     pages = [primary_page(e) for e in batch]
     summ = {s["entry"]: s["text"] for s in ans["summaries"]}
     frm, to = batch[0]["date"], max(e["date"] for e in batch)
@@ -453,7 +462,8 @@ def render_fold(fid, k, batch, ans, today, names, model):
         fm += [f"  - date: {yq(e['date'])}", f"    op: {yq(e['op'])}", f"    title: {yq(e['title'])}",
                f"    page: {yq('[[' + p + ']]' if p else '')}",
                f"    page_missing: {'false' if p and p.lower() in names else 'true'}"]
-    fm += ["related:", '  - "[[log]]"', '  - "[[index]]"', "---", ""]
+    fm += ["related:"] + [f"  - {yq('[[' + n + ']]')}" for n in related]
+    fm += ['  - "[[log]]"', '  - "[[index]]"', "---", ""]
 
     themes = "; ".join(clean(t) for t in ans["themes_in_scope"])
     body = [f"# Fold k{k}: {frm} to {to}, n{len(batch)}", "", "## Scope", "",
@@ -485,7 +495,8 @@ def render_fold(fid, k, batch, ans, today, names, model):
         if p and p not in seen:
             seen.append(p)
     body += [f"- [[{p}]]" for p in seen]
-    body += ["", "## Related", "", "- [[log]] - source entries", "- [[index]] - vault catalog", ""]
+    body += ["", "## Related", ""] + [f"- [[{n}]]" + (f" - {w}" if w else "") for n, w in related.items()]
+    body += ["- [[log]] - source entries", "- [[index]] - vault catalog", ""]
     return "\n".join(fm + body)
 
 
@@ -585,16 +596,26 @@ def sh(args, root, check=True, **kw):
 
 
 # One failing test per line: unittest ("FAIL: test_x (mod.Class)", "ERROR: ...") or pytest
-# ("FAILED tests/a.py::test_x - message"). Group 1 is the test's id.
-FAIL_RE = r"^(?:FAIL|ERROR|FAILED)[: ]\s*(\S.*?)(?: - .*)?\s*$"
+# ("FAILED tests/a.py::test_x - message"). Group 1 is the test's id. unittest's closing
+# "FAILED (failures=2)" is a count, not a test: it would differ whenever the count does.
+FAIL_RE = r"^(?:FAIL|ERROR|FAILED)[: ]\s*(?!\()(\S.*?)(?: - .*)?\s*$"
 CHECK_FAILED = "(the check itself failed)"
+
+
+def check_command(cmd):
+    """`cmd` with `{python}` replaced by this interpreter, quoted for the shell, so a
+    check written once runs the same Python on every platform."""
+    if "{python}" not in cmd:
+        return cmd
+    exe = subprocess.list2cmdline([sys.executable]) if os.name == "nt" else shlex.quote(sys.executable)
+    return cmd.replace("{python}", exe)
 
 
 def failing_checks(root, cmd, pattern=FAIL_RE):
     """The set of failing tests `cmd` (a shell command run in the vault) reports.
     A command that exits non-zero without any line matching `pattern` counts as one
     failure of its own, so a check that cannot name its failures still compares."""
-    r = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True, timeout=600,
+    r = subprocess.run(check_command(cmd), shell=True, cwd=root, capture_output=True, text=True, timeout=600,
                        encoding="utf-8", errors="replace")
     found = set()
     for m in re.finditer(pattern, (r.stdout or "") + "\n" + (r.stderr or ""), re.M):
@@ -636,8 +657,11 @@ def publish(root, folds, today, base, merge=False, retries=3):
             "`wiki/log.md` entries, checked by the script (every number and link occurs in "
             "the entries it cites).\n\n" +
             "\n".join(f"- `wiki/folds/{f['id']}.md` ({f['from']} to {f['to']})" for f in folds) +
-            "\n\n`wiki/log.md` is merged with `merge=union`, which GitHub's merge button does not "
-            "apply: if GitHub reports a conflict in it, merge the base branch into this one locally.")
+            ("\n\nOpened by the script, which merges it, or asks GitHub to once the required checks "
+             "pass. If it stays open, a check failed or merging the base branch in hit a conflict."
+             if merge else
+             "\n\n`wiki/log.md` is merged with `merge=union`, which GitHub's merge button does not "
+             "apply: if GitHub reports a conflict in it, merge the base branch into this one locally."))
     url = sh(["gh", "pr", "create", "--base", base, "--head", branch, "--title", title,
               "--body", body], root)
     if not merge:
@@ -723,12 +747,68 @@ def cmd_check(a):
     return 1 if errs else 0
 
 
+# .vault-meta/fold.json: the vault's defaults for `run`, each with the type it must have.
+CONFIG = os.path.join(".vault-meta", "fold.json")
+CONFIG_KEYS = {"base": str, "merge": bool, "check_cmd": str, "fail_pattern": str,
+               "check_only_with_publish": bool, "related": dict}
+
+
+def load_config(root):
+    """The vault's fold.json as a dict ({} when there is none). An unknown key or a
+    wrong type is refused, so a typo cannot silently turn a safety check off."""
+    path = os.path.join(root, CONFIG)
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+    except ValueError as e:
+        raise FoldError(f"{CONFIG}: not valid JSON: {e}")
+    if not isinstance(cfg, dict):
+        raise FoldError(f"{CONFIG}: must be a JSON object")
+    for key, val in cfg.items():
+        if key.startswith("_"):
+            continue  # "_comment" and the like
+        if key not in CONFIG_KEYS:
+            raise FoldError(f"{CONFIG}: unknown key {key!r} (known: {', '.join(sorted(CONFIG_KEYS))})")
+        if not isinstance(val, CONFIG_KEYS[key]):
+            raise FoldError(f"{CONFIG}: {key} must be a {CONFIG_KEYS[key].__name__}")
+    for n, w in cfg.get("related", {}).items():
+        if not isinstance(w, str) or "[" in n or "]" in n:
+            raise FoldError(f"{CONFIG}: related maps a note name (no brackets) to a short description")
+    if "fail_pattern" in cfg:
+        try:
+            re.compile(cfg["fail_pattern"])
+        except re.error as e:
+            raise FoldError(f"{CONFIG}: fail_pattern: {e}")
+    return cfg
+
+
+def run_settings(a, cfg):
+    """Merge the command line over fold.json over the built-in defaults, onto `a`."""
+    if a.base is None:
+        a.base = cfg.get("base")
+    if a.check_cmd is None:
+        a.check_cmd = cfg.get("check_cmd")
+    a.check_cmd = a.check_cmd or None  # --check-cmd "" turns a configured check off
+    if a.fail_pattern is None:
+        a.fail_pattern = cfg.get("fail_pattern", FAIL_RE)
+    if a.check_cmd and cfg.get("check_only_with_publish") and not a.publish:
+        a.check_cmd = None
+    env = os.environ.get("WIKI_FOLD_MERGE")
+    if a.no_merge:
+        a.merge = False
+    elif not a.merge:
+        a.merge = env == "1" if env in ("0", "1") else cfg.get("merge", False)
+    a.related = cfg.get("related", {})
+
+
 def cmd_run(a):
     today = a.today or date.today().isoformat()
     if not os.path.isfile(os.path.join(a.root, "wiki", "log.md")):
         raise FoldError(f"no wiki/log.md under {a.root}; run from the vault root or pass --root")
-    base, failing_before = None, set()
-    merge = a.merge or (os.environ.get("WIKI_FOLD_MERGE") == "1" and not a.no_merge)
+    run_settings(a, load_config(a.root))
+    base, failing_before, merge = None, set(), a.merge
     if a.publish:
         if not os.path.exists(os.path.join(a.root, ".git")):
             raise FoldError("--publish needs a git vault; without git, run without it to write in place")
@@ -755,7 +835,7 @@ def cmd_run(a):
             failed = e
             break
         with open(os.path.join(a.root, "wiki", "folds", fid + ".md"), "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(render_fold(fid, a.k, b, ans, today, names, model))
+            fh.write(render_fold(fid, a.k, b, ans, today, names, model, a.related))
         left = len(unfolded(a.root))
         add_to_index(a.root, fid, a.k, b)
         add_to_log(a.root, fid, a.k, b, today, left, model)
@@ -795,9 +875,22 @@ def answer_for(a, b, fid):
     raise FoldError(f"{fid}: answer refused:\n  " + "\n  ".join(errors[:30]))
 
 
+def default_root():
+    """The working directory when it holds wiki/log.md; else the vault this copy lives in
+    as <vault>/scripts/wiki-fold.py; else the working directory (and `run` says so)."""
+    here = os.getcwd()
+    if os.path.isfile(os.path.join(here, "wiki", "log.md")):
+        return here
+    vault = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if os.path.isfile(os.path.join(vault, "wiki", "log.md")):
+        return vault
+    return here
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--root", default=os.getcwd(), help="the vault root, the folder that holds wiki/ (default: here)")
+    p.add_argument("--root", help="the vault root, the folder that holds wiki/ (default: here, or the "
+                   "vault this copy sits in as scripts/wiki-fold.py)")
     p.add_argument("-k", type=int, default=4, help="batch exponent: 2^k entries per fold (default 4)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
@@ -811,20 +904,24 @@ def main(argv=None):
     pr.add_argument("--model", default=os.environ.get("WIKI_FOLD_MODEL", DEFAULT_MODEL))
     pr.add_argument("--answers", help="read <fold id>.json from this folder instead of asking a model")
     pr.add_argument("--publish", action="store_true", help="git vault: commit on a new branch, push, open a pull request")
-    pr.add_argument("--base", help="the pull request's base branch (default: origin's default branch)")
+    pr.add_argument("--base", help="the pull request's base branch (default: fold.json's base, "
+                    "else origin's default branch)")
     pr.add_argument("--merge", action="store_true",
-                    help="with --publish: also merge the pull request (WIKI_FOLD_MERGE=1 makes this the default)")
-    pr.add_argument("--no-merge", action="store_true", help="with WIKI_FOLD_MERGE=1: leave the pull request open")
+                    help="with --publish: also merge the pull request (WIKI_FOLD_MERGE=1 or fold.json's "
+                    "merge makes this the default)")
+    pr.add_argument("--no-merge", action="store_true", help="leave the pull request open, whatever the default")
     pr.add_argument("--check-cmd", help="a command that must not start failing tests because of the folds; "
-                    "tests that already fail before folding are ignored")
-    pr.add_argument("--fail-pattern", default=FAIL_RE,
+                    "tests that already fail before folding are ignored. {python} is this Python. "
+                    "Default: fold.json's check_cmd; \"\" turns it off")
+    pr.add_argument("--fail-pattern",
                     help="regex (multiline) that finds one failing test per match in the check's output; "
-                    "group 1 is its id (default: unittest and pytest failure lines)")
+                    "group 1 is its id (default: fold.json's fail_pattern, else unittest and pytest failure lines)")
     pr.add_argument("--timeout", type=int, default=600)
     pr.add_argument("--today", help=argparse.SUPPRESS)
     a = p.parse_args(argv)
     if not 1 <= a.k <= 6:
         p.error("k must be 1 to 6")
+    a.root = a.root or default_root()
     try:
         return {"status": cmd_status, "prompt": cmd_prompt, "check": cmd_check,
                 "run": cmd_run}[a.cmd](a)
