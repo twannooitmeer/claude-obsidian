@@ -54,6 +54,16 @@ Lessons from rolling the plugin out to a team on Windows laptops:
 - `vendor` command: copy the skills into a vault's `.claude/skills/`, because a cloud session
   loads only what is in the clone and marketplace plugins have failed to appear there.
 - Docs in three pages: ways of working, first week, cheat sheet.
+- **Vendoring explained** in the README and `docs/vendoring.md`: why a vault that is used from
+  cloud sessions copies the skills into its own `.claude/skills/` (a cloud session loads only
+  what is in the clone), how the `vendor` command does it, how a refresh three-way merges so
+  local edits survive, and why a vault never installs the plugin on top of a vendored copy
+  (every skill would load twice).
+- **Search by meaning** in `docs/search-by-meaning.md`: how the optional service works (the
+  same lexical ranking fused with a local multilingual embedding model in pgvector, with the
+  local search as the fallback), the client contract behind `VAULT_SEARCH_URL`, and a link to
+  the service's own repository. The service is not part of this plugin: it needs Python 3.12,
+  Postgres and a model.
 
 ## Later (build, approved)
 
