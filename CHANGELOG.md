@@ -53,6 +53,19 @@ core. Everything below is relative to v1.9.2. Rules: `FORK.md`; plan: `ROADMAP.m
   `docs/first-week.md`, `docs/cheatsheet.md`.
 - CI on Ubuntu, macOS and Windows (Git Bash), plus Python 3.8; `make test` runs every
   `tests/test_*`.
+- **`scripts/vault-doctor.py`**: the mechanical half of a health check (frontmatter, type
+  against folder, status values, tags, file names, resolving links, orphans), read-only;
+  `wiki-lint` runs it first and keeps the judgement calls.
+- **Skills tested as skills** (`tests/test_skills.py`: frontmatter, a static scan, sample
+  requests that must reach the right skill), a leak test for private names
+  (`tests/test_no_private_names.py`), and an install test from a throwaway Claude Code
+  configuration in CI.
+- **Session mechanics**: `scripts/hot-merge.py`, a merge driver for `wiki/hot.md` by thread;
+  `scripts/wiki-log-rotate.py`, which moves a year the folds cover out of `wiki/log.md`; the
+  `task` skill and `scripts/task-digest.py` for session-end task notes in an Obsidian Base;
+  `_templates/brief.md` and `docs/sub-sessions.md` for sessions started by other sessions;
+  Bases dashboards (`skills/wiki/references/bases-dashboards.md`); and a routine pack
+  (`docs/routines.md`).
 
 ### Ported
 

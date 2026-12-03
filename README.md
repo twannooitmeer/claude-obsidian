@@ -152,7 +152,8 @@ habits that keep a vault useful.
 | `vault-search` | Ranked search over every note, used instead of grep | "find notes about X" |
 | `save` | Files the current conversation or an answer as a note | "save this" |
 | `autoresearch` | Searches the web, reads sources, files a `Research - <topic>` hub and the pages it spawns | "research X" |
-| `wiki-lint` | Health check: orphans, dead links, stale claims, missing cross-references | "lint the wiki" |
+| `wiki-lint` | Health check: runs `vault-doctor` for everything a script can decide, then judges stale claims and missing cross-references | "lint the wiki" |
+| `task` | One note per thing left for you when a session ends, listed in an Obsidian Base | "leave me a task to ..." |
 | `wiki-fold` | Rolls the oldest log entries up into `wiki/folds/` | "fold the log" |
 | `wiki-mode` | Shows or changes the vault's mode and where each page type is filed | "which mode is this vault in?" |
 | `defuddle` | Cleans a web page to Markdown before ingest, with URL safety checks | "clean this URL" |
@@ -177,6 +178,10 @@ All standard library, Python 3.8 or later, or bash that runs in Git Bash.
 | `bin/vault-search` | Search; see [Search](#search) |
 | `scripts/wiki-mode.py` | Where a new page goes: `route <type> "<name>" --tags ...` prints the path from `.vault-meta/mode.json`, and refuses a type it does not know (exit 2) rather than guessing. Also `folders`, `raw`, `keys`, `set`, `get`. |
 | `scripts/wiki-fold.py` | The log fold as a script: picks the batch, renders the page, checks the model's prose against the entries it cites. Can run on a schedule ([docs/scheduled-fold.md](docs/scheduled-fold.md)). |
+| `scripts/vault-doctor.py` | Read-only checker: frontmatter, type against folder, status values, tags, file names, links that resolve, orphans. Exit 1 on findings. |
+| `scripts/hot-merge.py` | A git merge driver for `wiki/hot.md` that merges by thread (`skills/wiki/references/hot-merge.md`) |
+| `scripts/wiki-log-rotate.py` | Moves a year out of `wiki/log.md` into `wiki/log/<year>.md` once folds cover it |
+| `scripts/task-digest.py` | A digest of the task notes: open, overdue, old, or looking done |
 | `scripts/wiki-lock.sh` | Advisory page locks for parallel writers, without `flock`, so it works on macOS and Git Bash |
 | `scripts/detect-transport.sh` | Finds whether the Obsidian CLI or an MCP server is available (optional; the file system is the default) |
 | `scripts/vendor.py` | Copies the skills and helpers into a vault and keeps that copy current; see [Vendoring](#vendoring-the-skills-inside-the-vault) |
@@ -230,6 +235,9 @@ one vault at once. The rules are in [docs/multi-session.md](docs/multi-session.m
   without a conflict.
 - `wiki/hot.md` is overwritten whole, about 500 words, one line per open thread.
 - A page two writers may touch is locked with `scripts/wiki-lock.sh`.
+- A session started by another session gets a brief (`_templates/brief.md`) that names these
+  files, so it keeps them up to date too: [docs/sub-sessions.md](docs/sub-sessions.md).
+- Ready-made routines (fold daily, doctor and task digest weekly): [docs/routines.md](docs/routines.md).
 
 The log only grows. `wiki-fold` rolls the oldest 16 entries (2^k, configurable) into a page in
 `wiki/folds/`; the Stop hook says when a batch is ready. `scripts/wiki-fold.py` does the
@@ -292,14 +300,11 @@ until they land, they are not in the tree.
 
 | Item | Kind |
 |---|---|
-| `scripts/vault-doctor.py` | Standard-library vault checker: type against folder, status, tags, links, filenames |
-| `scripts/hot-merge.py` | A merge driver for `wiki/hot.md`, by thread |
-| `scripts/wiki-log-rotate.py` | Moves closed years out of `wiki/log.md` once folds cover them |
 | `scripts/device-profile.py` | A per-device filter that leaves personal notes out of search and the hot cache |
 | `scripts/file-roots.py` | A ledger of folders outside the vault for binaries and code, per machine |
 | `scripts/recent-work.py` | Finds commits and merged pull requests in other repositories |
-| skills `task`, `device-setup`, `ingest-recent-work` | Session-end task notes, new-device setup, pulling outside work into project notes |
-| `docs/sub-sessions.md`, `docs/routines.md`, `docs/file-roots.md` | Briefs for sessions started by other sessions, a routine pack, the file-roots ledger |
+| skills `device-setup`, `ingest-recent-work` | New-device setup; pulling outside work into project notes |
+| `docs/file-roots.md` | The file-roots ledger |
 
 ## Relation to upstream
 
@@ -330,7 +335,7 @@ Removed or switched off since v1.9.2:
 ## Limits
 
 - The skills are instructions to a model. They file well most of the time, not always; read
-  what was written, and run `lint the wiki` now and then.
+  what was written, and run `lint the wiki` (or `scripts/vault-doctor.py` alone) now and then.
 - The PowerShell scripts are written for Windows PowerShell 5.1 and PowerShell 7; CI runs the
   shell and Python on Windows, not the `.ps1` files.
 - `extras/dragonscale/` is tested on Linux only and is outside the portability rules.

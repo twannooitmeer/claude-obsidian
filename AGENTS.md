@@ -106,7 +106,7 @@ The plugin is `obsidian-claude-wiki`, the `lite` line of claude-obsidian. Read
 - **Manifests**: `claude plugin validate .` must pass. The version is in
   `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`; keep them equal.
 - **Nothing private ships**: no client or employer names, hostnames, personal paths or
-  credentials, in code, docs, tests or commit messages.
+  credentials, in code, docs, tests or commit messages (`tests/test_no_private_names.py`).
 - **No em-dashes** in anything written here; use a comma, a period or another sentence.
 - **Changelog**: add what changed under the top section of `CHANGELOG.md`.
 - **Upstream**: never open a pull request against the upstream repository from this line;

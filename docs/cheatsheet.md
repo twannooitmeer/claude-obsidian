@@ -30,6 +30,7 @@ python3 bin/vault-search outline "Note Name"      # headings with line numbers
 python3 scripts/wiki-mode.py route concept "Name" --tags domain/x   # where a note goes
 python3 scripts/wiki-mode.py get                  # current mode
 python3 scripts/wiki-fold.py status               # unfolded log entries
+python3 scripts/vault-doctor.py                   # mechanical health check, read-only
 python3 scripts/vendor.py check                   # vendored copy behind the plugin?
 ```
 
