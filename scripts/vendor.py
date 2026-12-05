@@ -37,7 +37,11 @@ Usage (run from the vault root, or pass --root):
   --report FILE. An upstream with `hold` (a reason) is reported by `check` and
   skipped by `apply` unless named with both --only and --to.
 
-  Any error (network, bad config, a failed git call): exit 2.
+  Any error (network, bad config, a failed git call): exit 2. Except an
+  upstream with `"private": true`, which only some machines can reach (a
+  company's own git host): when it cannot be cloned or fetched, check, apply and
+  drift print "skipped" for it, go on with the others, and its absence does not
+  change the exit code. A private upstream that answers but lacks `base` still fails.
 
 TRACK is `branch:<name>` (`init` defaults to `branch:lite`; an entry without a
 `track` means `latest-tag`) or `latest-tag` (the highest vX.Y.Z tag). The plugin's repository also carries the tags of the project it
@@ -79,6 +83,7 @@ Python 3.8+ standard library, and git on PATH. The vault itself needs no git.
 import argparse
 import datetime
 import json
+import os
 import pathlib
 import re
 import stat
@@ -123,8 +128,15 @@ class Failure(Exception):
     """An error that ends the run with exit 2."""
 
 
+class Unreachable(Failure):
+    """The source repository could not be cloned or fetched. For an upstream
+    marked `"private": true` the run skips it with a message instead of ending."""
+
+
 def git(*args, cwd=None, binary=False, check=True):
-    p = subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True)
+    # Never wait for a login on a terminal: an unreachable private upstream must fail fast.
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    p = subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, env=env)
     if check and p.returncode != 0:
         raise Failure("git {}: {}".format(" ".join(args), p.stderr.decode(errors="replace").strip()))
     return p.stdout if binary else p.stdout.decode()
@@ -142,7 +154,10 @@ class Source:
         args = ["clone", "--quiet", "--no-checkout"]
         if not blobs and "://" in repo and not repo.startswith("file://"):
             args.append("--filter=blob:none")
-        git(*(args + [repo, str(self.dir)]))
+        try:
+            git(*(args + [repo, str(self.dir)]))
+        except Failure as e:
+            raise Unreachable(str(e))
 
     def resolve(self, ref):
         return git("rev-parse", "--verify", ref + "^{commit}", cwd=self.dir).strip()
@@ -472,12 +487,25 @@ def cmd_init(root, config_path, repo, track, name):
     return 1 if kept else 0
 
 
+def skip_private(u, err):
+    """An unreachable upstream marked `"private": true` (reachable only from
+    some machines) is skipped with a message; any other is an error."""
+    if not u.get("private"):
+        raise err
+    print("{}: skipped, private upstream not reachable from this machine ({})".format(
+        u["name"], str(err).splitlines()[0][:120]))
+
+
 def cmd_check(config_path, only):
     cfg = read_config(config_path)
     behind = 0
     for u in select(cfg, only):
         with tempfile.TemporaryDirectory() as d:
-            src = Source(u["repo"], d, blobs=False)
+            try:
+                src = Source(u["repo"], d, blobs=False)
+            except Unreachable as e:
+                skip_private(u, e)
+                continue
             ref, branch = target_ref(src, u, None)
             new = src.resolve(ref)
             rel = where(src, u, new)
@@ -510,7 +538,12 @@ def cmd_apply(root, config_path, only, to, report_path):
             report += ["## " + u["name"], "", "Held at {}, not refreshed: {}".format(u["base_label"], u["hold"]), ""]
             continue
         with tempfile.TemporaryDirectory() as d:
-            src = Source(u["repo"], d, blobs=True)
+            try:
+                src = Source(u["repo"], d, blobs=True)
+            except Unreachable as e:
+                skip_private(u, e)
+                report += ["## " + u["name"], "", "Skipped: private upstream, not reachable from this machine.", ""]
+                continue
             src.resolve(u["base"])  # fails loudly if base is not in the source
             ref, branch = target_ref(src, u, to)
             new = src.resolve(ref)
@@ -625,16 +658,22 @@ def drift_source(u, cache, offline, workdir):
         src.dir = pathlib.Path(cache) / hashlib.sha1(repo.encode("utf-8")).hexdigest()[:12]
         if not (src.dir / ".git").exists() and not (src.dir / "HEAD").exists():
             if offline:
-                raise Failure("{}: no cached clone of {} at {} and --offline".format(u["name"], repo, src.dir))
+                raise Unreachable("{}: no cached clone of {} at {} and --offline".format(u["name"], repo, src.dir))
             src.dir.parent.mkdir(parents=True, exist_ok=True)
-            git("clone", "--quiet", "--no-checkout", repo, str(src.dir))
+            try:
+                git("clone", "--quiet", "--no-checkout", repo, str(src.dir))
+            except Failure as e:
+                raise Unreachable(str(e))
     have = lambda: subprocess.run(["git", "cat-file", "-e", u["base"] + "^{commit}"],
                                   cwd=str(src.dir), capture_output=True).returncode == 0
     if not have():
         if offline:
-            raise Failure("{}: base {} is not in the local copy of {} and --offline".format(
+            raise Unreachable("{}: base {} is not in the local copy of {} and --offline".format(
                 u["name"], u["base"][:7], repo))
-        git("fetch", "--quiet", "origin", cwd=src.dir)
+        try:
+            git("fetch", "--quiet", "origin", cwd=src.dir)
+        except Failure as e:
+            raise Unreachable(str(e))
         if not have():
             raise Failure("{}: base {} is not in {}".format(u["name"], u["base"][:7], repo))
     return src
@@ -661,10 +700,15 @@ def drift_of(root, src, u):
 def cmd_drift(root, config_path, only, allow_path, cache, offline):
     cfg = read_config(config_path)
     allow = read_allow(allow_path if allow_path else config_path.parent / ALLOW)
-    ok, used = True, set()
+    ok, used, skipped = True, set(), set()
     with tempfile.TemporaryDirectory() as d:
         for u in select(cfg, only):
-            src = drift_source(u, cache, offline, d)
+            try:
+                src = drift_source(u, cache, offline, d)
+            except Unreachable as e:
+                skip_private(u, e)
+                skipped.add(u["name"])
+                continue
             for path, kind in drift_of(root, src, u):
                 hit = [i for i, e in enumerate(allow)
                        if e.get("upstream") in (None, u["name"]) and under(path, [e["path"]])]
@@ -674,6 +718,8 @@ def cmd_drift(root, config_path, only, allow_path, cache, offline):
                 print("{}: {} differs from base {}: {}".format(u["name"], path, u["base"][:7], kind))
                 ok = False
     for i, e in enumerate(allow):
+        if e.get("upstream") in skipped:
+            continue  # its upstream was not reachable, so the entry cannot be judged
         if i not in used and (only is None or e.get("upstream") in (None, only)):
             print("allow-list entry matches no drift (remove it): {} ({})".format(e["path"], e["why"]))
             ok = False

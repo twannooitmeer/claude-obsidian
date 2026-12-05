@@ -429,12 +429,39 @@ def test_drift_offline_with_local_and_remote():
         check("drift --offline: no cached clone is an error, not a pass", rc == 2 and "--offline" in out, out)
 
 
+def test_private_upstream_unreachable_is_skipped():
+    with tempfile.TemporaryDirectory() as d:
+        src = make_source(d)
+        vault = new_vault(d)
+        init(src, vault)
+        gone = str(pathlib.Path(d) / "does-not-exist")
+        cache = str(pathlib.Path(d) / "cache")
+        # a public upstream that cannot be reached is still an error
+        set_config(vault, lambda c: c["upstreams"][0].__setitem__("repo", gone))
+        for cmd in ("check", "apply", "drift"):
+            extra = ("--cache", cache) if cmd == "drift" else ()
+            rc, out = vendor(vault, cmd, *extra)
+            check(cmd + ": an unreachable public upstream is exit 2", rc == 2, out)
+        # marked private, it is skipped with a message and the exit code is clean
+        set_config(vault, lambda c: c["upstreams"][0].__setitem__("private", True))
+        for cmd in ("check", "apply", "drift"):
+            extra = ("--cache", cache) if cmd == "drift" else ()
+            rc, out = vendor(vault, cmd, *extra)
+            check(cmd + ": an unreachable private upstream is skipped, exit 0",
+                  rc == 0 and "skipped, private upstream not reachable" in out, out)
+        # an allow-list entry of the skipped upstream is not called stale
+        allow_file(vault, [{"path": ".claude/skills/wiki/SKILL.md", "upstream": "obsidian-claude-wiki", "why": "x"}])
+        rc, out = vendor(vault, "drift", "--cache", cache)
+        check("drift: allow entries of a skipped upstream are not stale", rc == 0 and "matches no drift" not in out, out)
+
+
 def main():
     for t in (test_init, test_init_keeps_existing, test_init_refuses_plugin_checkout,
               test_check_and_apply, test_conflict_and_verify, test_crlf_counts_as_unchanged,
               test_exclude_and_hold, test_errors, test_checks_forbid,
               test_file_mappings_and_outside, test_two_upstreams_only_and_default_root,
-              test_drift, test_drift_offline_with_local_and_remote):
+              test_drift, test_drift_offline_with_local_and_remote,
+              test_private_upstream_unreachable_is_skipped):
         t()
     print("\n{} passed, {} failed".format(PASSED[0], len(FAILED)))
     return 1 if FAILED else 0
