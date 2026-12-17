@@ -97,6 +97,9 @@ HEAD_RE = re.compile(r"^## \[(\d{4}-\d{2}-\d{2})\]\s*(.*?)\s*$")
 FOLD_OP = re.compile(r"^fold\s*\|")
 LINK_RE = re.compile(r"\[\[(.+?)\]\]")
 NUM_RE = re.compile(r"\d+(?:[.,:]\d+)*")
+# An entry id such as E5. The prompt numbers the entries E1..En and forbids them in
+# the text; a model that slips is told so, instead of the 5 being read as an invented number.
+ENTRY_ID_RE = re.compile(r"\bE\d+\b")
 
 SCHEMA = {
     "type": "object",
@@ -323,7 +326,11 @@ def entry_text(e):
 
 
 def nums(text):
-    return {t.replace(",", "") for t in NUM_RE.findall(text)}
+    return {t.replace(",", "") for t in NUM_RE.findall(ENTRY_ID_RE.sub(" ", text))}
+
+
+def entry_ids(text):
+    return sorted(set(ENTRY_ID_RE.findall(text)), key=lambda x: int(x[1:]))
 
 
 def links(text):
@@ -345,6 +352,9 @@ def check_answer(ans, batch):
             return
         if "\n" in text.strip():
             errs.append(f"{where}: more than one line")
+        for x in entry_ids(text):
+            errs.append(f"{where}: entry id {x} in the text; cite entries only in "
+                        f"`entries` and describe what the entry did")
         have_n = set().union(*(src_nums[i - 1] for i in cited)) if cited else set()
         for x in sorted(nums(text) - have_n):
             errs.append(f"{where}: the number {x} is in none of the entries it cites "
@@ -372,6 +382,9 @@ def check_answer(ans, batch):
     else:
         allnums = set().union(*src_nums)
         for t in themes:
+            for x in entry_ids(t):
+                errs.append(f"themes_in_scope: entry id {x} in the text; describe "
+                            f"what the entry did instead")
             for x in sorted(nums(t) - allnums):
                 errs.append(f"themes_in_scope: the number {x} is in no entry")
             for x in sorted(links(t) - set().union(*src_links)):
