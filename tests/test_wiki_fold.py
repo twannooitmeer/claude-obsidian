@@ -133,6 +133,28 @@ class TestCheckAnswer(unittest.TestCase):
         a["key_outcomes"][0]["text"] = "Alpha now has 9999 parts"
         self.assertTrue(any("9999" in x for x in wf.check_answer(a, self.batch)))
 
+    def test_entry_id_gets_its_own_reason_not_a_number_reason(self):
+        a = good_answer(self.batch)
+        a["summaries"][0]["text"] = "E2 said it was done, E5 corrected it."
+        errs = wf.check_answer(a, self.batch)
+        self.assertTrue(any("entry id E2" in x for x in errs))
+        self.assertTrue(any("entry id E5" in x for x in errs))
+        self.assertFalse(any("the number" in x for x in errs))
+
+    def test_entry_id_in_theme_gets_its_own_reason(self):
+        a = good_answer(self.batch)
+        a["themes_in_scope"] = ["E3 reopened the work"]
+        errs = wf.check_answer(a, self.batch)
+        self.assertTrue(any("entry id E3" in x for x in errs))
+        self.assertFalse(any("is in no entry" in x for x in errs))
+
+    def test_invented_number_still_refused_next_to_an_entry_id(self):
+        a = good_answer(self.batch)
+        a["summaries"][0]["text"] = "E2 reported 9999 parts."
+        errs = wf.check_answer(a, self.batch)
+        self.assertTrue(any("entry id E2" in x for x in errs))
+        self.assertTrue(any("the number 9999" in x for x in errs))
+
     def test_number_from_another_entry_refused(self):
         a = good_answer(self.batch)
         a["summaries"][0]["text"] = "101 tests pass."  # 101 is entry 2's
